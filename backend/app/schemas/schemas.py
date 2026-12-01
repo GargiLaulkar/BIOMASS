@@ -1,4 +1,5 @@
-from pydantic import BaseModel, EmailStr, Field
+import re
+from pydantic import BaseModel, EmailStr, Field, field_validator
 from datetime import date, datetime
 from typing import List, Optional
 
@@ -37,7 +38,7 @@ class ForgotPasswordRequest(BaseModel):
     email: EmailStr
 
 class ResetPasswordRequest(BaseModel):
-    email: EmailStr
+    email: Optional[EmailStr] = None
     token: str = Field(..., min_length=4)
     new_password: str = Field(..., min_length=6)
 
@@ -197,3 +198,49 @@ class FarmerMatchingResult(BaseModel):
     availability_end: date
     recommended_buyer: Optional[MatchResponse] = None
     matches: List[MatchResponse] = []
+
+# --- SEC-02: Secure password recovery response schema ---
+# Always returns only a generic message; never exposes reset_token.
+class ForgotPasswordResponse(BaseModel):
+    message: str
+
+# --- SEC-05: Role-specific auth and strict input validation schemas ---
+
+def validate_password_complexity(v: str) -> str:
+    if len(v) < 10:
+        raise ValueError("Password must be at least 10 characters long")
+    if len(v.encode('utf-8')) > 72:
+        raise ValueError("Password cannot exceed 72 bytes")
+    if not re.search(r"[A-Za-z]", v):
+        raise ValueError("Password must contain at least one letter")
+    if not re.search(r"\d", v):
+        raise ValueError("Password must contain at least one digit")
+    return v
+
+PHONE_REGEX = r"^[6-9]\d{9}$"
+
+class FarmerRegisterRequest(BaseModel):
+    name: str = Field(..., min_length=2, max_length=100)
+    email: EmailStr
+    password: str = Field(..., min_length=10, max_length=72)
+    phone: Optional[str] = Field(None, pattern=PHONE_REGEX)
+
+    @field_validator("password")
+    @classmethod
+    def check_password(cls, v: str) -> str:
+        return validate_password_complexity(v)
+
+class BuyerRegisterRequest(BaseModel):
+    name: str = Field(..., min_length=2, max_length=100)
+    email: EmailStr
+    password: str = Field(..., min_length=10, max_length=72)
+    phone: Optional[str] = Field(None, pattern=PHONE_REGEX)
+
+    @field_validator("password")
+    @classmethod
+    def check_password(cls, v: str) -> str:
+        return validate_password_complexity(v)
+
+class RoleLoginRequest(BaseModel):
+    email: EmailStr
+    password: str
