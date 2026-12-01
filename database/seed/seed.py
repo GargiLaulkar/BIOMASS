@@ -45,35 +45,41 @@ def seed_database():
                 db_crops[c["crop_name"]] = existing
                 print(f"Crop {c['crop_name']} already exists.")
 
-        # 2. Seed Default Users
-        print("Seeding default users...")
-        users_data = [
-            {
-                "name": "Rajesh Kumar",
-                "email": "farmer@bioplan.com",
-                "password_hash": get_password_hash("password123"),
-                "role": "farmer"
-            },
-            {
-                "name": "Punjab Biomass Industries",
-                "email": "buyer@bioplan.com",
-                "password_hash": get_password_hash("password123"),
-                "role": "buyer"
-            }
-        ]
-        
+        # 2. Seed Default Users (SEC-12: Sanitized Dev Seed)
+        app_env = os.getenv("APP_ENV", "development").lower()
+        dev_seed_pw = os.getenv("SEED_DEV_PASSWORD", "BioPlan2026!SecureDev")
         seeded_users = {}
-        for u in users_data:
-            existing = db.query(User).filter(User.email == u["email"]).first()
-            if not existing:
-                user = User(**u)
-                db.add(user)
-                db.flush()
-                seeded_users[u["role"]] = user
-                print(f"Added user: {u['email']} ({u['role']})")
-            else:
-                seeded_users[u["role"]] = existing
-                print(f"User {u['email']} already exists.")
+
+        if app_env != "development":
+            print(f"[WARNING] Refusing to seed demo user accounts: APP_ENV is '{app_env}' (must be 'development').")
+        else:
+            print("Seeding default users...")
+            users_data = [
+                {
+                    "name": "Rajesh Kumar",
+                    "email": "farmer@bioplan.com",
+                    "password_hash": get_password_hash(dev_seed_pw),
+                    "role": "farmer"
+                },
+                {
+                    "name": "Punjab Biomass Industries",
+                    "email": "buyer@bioplan.com",
+                    "password_hash": get_password_hash(dev_seed_pw),
+                    "role": "buyer"
+                }
+            ]
+            
+            for u in users_data:
+                existing = db.query(User).filter(User.email == u["email"]).first()
+                if not existing:
+                    user = User(**u)
+                    db.add(user)
+                    db.flush()
+                    seeded_users[u["role"]] = user
+                    print(f"Added user: {u['email']} ({u['role']})")
+                else:
+                    seeded_users[u["role"]] = existing
+                    print(f"User {u['email']} already exists.")
 
         # 3. Seed Default Farm (for farmer রাজেশ কুমার)
         print("Seeding default farm...")
@@ -204,14 +210,17 @@ def seed_database():
             }
         ]
 
-        # First seed user accounts for buyers if they don't exist
+        # First seed user accounts for buyers if they don't exist (SEC-12: Sanitized Dev Seed)
         for b_idx, b in enumerate(buyers_data):
             existing_user = db.query(User).filter(User.email == b["email"]).first()
             if not existing_user:
+                if app_env != "development":
+                    print(f"[WARNING] Skipping demo buyer user account {b['email']} (APP_ENV is '{app_env}').")
+                    continue
                 buyer_user = User(
                     name=b["company_name"],
                     email=b["email"],
-                    password_hash=get_password_hash("password123"),
+                    password_hash=get_password_hash(dev_seed_pw),
                     role="buyer"
                 )
                 db.add(buyer_user)
