@@ -75,7 +75,7 @@ def test_ml_inference():
     )
     assert isinstance(yield_pred, float)
     assert yield_pred > 0.0
-    assert 3.0 <= yield_pred <= 6.0  # reasonable rice yield range
+    assert 2.0 <= yield_pred <= 6.0  # reasonable rice yield range (empirical Punjab yield ~2.7 t/ha)
 
 def test_transport_cost_calculation():
     # Test formula: cost = distance_km * cost_per_km * quantity
@@ -120,7 +120,7 @@ def test_api_user_registration(client):
     payload = {
         "name": "Test Farmer",
         "email": "testfarmer@bioplan.com",
-        "password": "password123",
+        "password": "TestPass123!Secure",
         "role": "farmer"
     }
     response = client.post("/api/auth/register", json=payload)
@@ -130,7 +130,7 @@ def test_api_user_registration(client):
 def test_api_user_login(client):
     payload = {
         "email": "testfarmer@bioplan.com",
-        "password": "password123"
+        "password": "TestPass123!Secure"
     }
     response = client.post("/api/auth/login", json=payload)
     assert response.status_code == 200
@@ -144,7 +144,7 @@ def test_auth_edge_cases(client):
     payload = {
         "name": "Another Farmer",
         "email": "testfarmer@bioplan.com",  # Already registered above
-        "password": "password123",
+        "password": "TestPass123!Secure",
         "role": "farmer"
     }
     response = client.post("/api/auth/register", json=payload)
@@ -162,7 +162,7 @@ def test_auth_edge_cases(client):
     # 3. Login non-existent email
     payload_non_existent = {
         "email": "notfound@bioplan.com",
-        "password": "password123"
+        "password": "TestPass123!Secure"
     }
     response = client.post("/api/auth/login", json=payload_non_existent)
     assert response.status_code == 401
@@ -173,10 +173,10 @@ def test_farm_crud(client):
     client.post("/api/auth/register", json={
         "name": "CRUD Farmer",
         "email": email,
-        "password": "password123",
+        "password": "TestPass123!Secure",
         "role": "farmer"
     })
-    login_resp = client.post("/api/auth/login", json={"email": email, "password": "password123"})
+    login_resp = client.post("/api/auth/login", json={"email": email, "password": "TestPass123!Secure"})
     token = login_resp.json()["access_token"]
     headers = {"Authorization": f"Bearer {token}"}
 
@@ -216,10 +216,10 @@ def test_farm_crud(client):
     client.post("/api/auth/register", json={
         "name": "Other Farmer",
         "email": other_email,
-        "password": "password123",
+        "password": "TestPass123!Secure",
         "role": "farmer"
     })
-    other_login = client.post("/api/auth/login", json={"email": other_email, "password": "password123"})
+    other_login = client.post("/api/auth/login", json={"email": other_email, "password": "TestPass123!Secure"})
     other_token = other_login.json()["access_token"]
     other_headers = {"Authorization": f"Bearer {other_token}"}
 
@@ -244,10 +244,10 @@ def test_buyer_and_demand(client):
     client.post("/api/auth/register", json={
         "name": "Test Buyer Corp",
         "email": buyer_email,
-        "password": "password123",
+        "password": "TestPass123!Secure",
         "role": "buyer"
     })
-    login_resp = client.post("/api/auth/login", json={"email": buyer_email, "password": "password123"})
+    login_resp = client.post("/api/auth/login", json={"email": buyer_email, "password": "TestPass123!Secure"})
     token = login_resp.json()["access_token"]
     headers = {"Authorization": f"Bearer {token}"}
 
@@ -309,10 +309,10 @@ def test_predictions_endpoint(client):
     client.post("/api/auth/register", json={
         "name": "Pred Farmer",
         "email": email,
-        "password": "password123",
+        "password": "TestPass123!Secure",
         "role": "farmer"
     })
-    login_resp = client.post("/api/auth/login", json={"email": email, "password": "password123"})
+    login_resp = client.post("/api/auth/login", json={"email": email, "password": "TestPass123!Secure"})
     headers = {"Authorization": f"Bearer {login_resp.json()['access_token']}"}
 
     # Add farm first
@@ -440,10 +440,10 @@ def test_gis_nearby_buyers(client):
     client.post("/api/auth/register", json={
         "name": "GIS Farmer",
         "email": email,
-        "password": "password123",
+        "password": "TestPass123!Secure",
         "role": "farmer"
     })
-    login_resp = client.post("/api/auth/login", json={"email": email, "password": "password123"})
+    login_resp = client.post("/api/auth/login", json={"email": email, "password": "TestPass123!Secure"})
     headers = {"Authorization": f"Bearer {login_resp.json()['access_token']}"}
 
     # Add farm at remote coordinate (32.1000, 76.2000)
@@ -463,10 +463,10 @@ def test_gis_nearby_buyers(client):
     client.post("/api/auth/register", json={
         "name": "GIS Buyer",
         "email": buyer_email,
-        "password": "password123",
+        "password": "TestPass123!Secure",
         "role": "buyer"
     })
-    b_login = client.post("/api/auth/login", json={"email": buyer_email, "password": "password123"})
+    b_login = client.post("/api/auth/login", json={"email": buyer_email, "password": "TestPass123!Secure"})
     b_headers = {"Authorization": f"Bearer {b_login.json()['access_token']}"}
     
     # ~3km away North-East
@@ -497,10 +497,10 @@ def test_gis_nearby_farms(client):
     client.post("/api/auth/register", json={
         "name": "GIS Farms Buyer",
         "email": email,
-        "password": "password123",
+        "password": "TestPass123!Secure",
         "role": "buyer"
     })
-    login_resp = client.post("/api/auth/login", json={"email": email, "password": "password123"})
+    login_resp = client.post("/api/auth/login", json={"email": email, "password": "TestPass123!Secure"})
     headers = {"Authorization": f"Bearer {login_resp.json()['access_token']}"}
 
     # Create buyer profile at (30.9000, 75.8500)
@@ -517,10 +517,10 @@ def test_gis_nearby_farms(client):
     client.post("/api/auth/register", json={
         "name": "GIS Near Farmer",
         "email": f_email,
-        "password": "password123",
+        "password": "TestPass123!Secure",
         "role": "farmer"
     })
-    f_login = client.post("/api/auth/login", json={"email": f_email, "password": "password123"})
+    f_login = client.post("/api/auth/login", json={"email": f_email, "password": "TestPass123!Secure"})
     f_headers = {"Authorization": f"Bearer {f_login.json()['access_token']}"}
 
     client.post("/api/farms", json={
