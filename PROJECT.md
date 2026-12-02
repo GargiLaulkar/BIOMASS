@@ -71,13 +71,13 @@ The frontend calls existing REST endpoints through `frontend/src/services/api.js
 
 ### 5.1 Authentication and roles
 
-`backend/app/api/auth.py` provides registration and JSON login. A successful login returns an access token containing the email, user ID, role, and expiry. `backend/app/auth_utils.py` verifies the bearer token and provides role guards:
+`backend/app/api/auth.py` provides role-specific registration and login endpoints (`/api/auth/farmer/register`, `/api/auth/farmer/login`, `/api/auth/buyer/register`, `/api/auth/buyer/login`), legacy `/api/auth/register` and `/api/auth/login` endpoints, and rate-limited password recovery (`/api/auth/forgot-password`, `/api/auth/reset-password`). A successful login returns a `type: access` JWT containing the email, user ID, role, password-hash fingerprint (`pw_fp`), and expiry. `backend/app/auth_utils.py` enforces a non-placeholder `JWT_SECRET` (>= 32 chars) at import time, verifies the bearer token (rejecting `type: password_reset` tokens and tokens invalidated by password change), and provides role guards:
 
-- `get_current_user`: validates JWT and loads the user.
-- `get_current_farmer`: limits farmer-only actions such as creating a farm.
-- `get_current_buyer`: limits buyer-only profile and demand actions.
+- `get_current_user`: validates access JWT and loads the user.
+- `get_current_farmer`: limits farmer-only actions such as creating or viewing farms.
+- `get_current_buyer`: limits buyer-only profile, demand, and nearby-farm actions.
 
-There are only two application roles: `farmer` and `buyer`. The frontend stores the token and user summary in browser local storage and attaches the token to requests. A compatibility form endpoint exists for FastAPI OAuth tooling.
+There are only two application roles: `farmer` and `buyer`. The frontend stores the token and user summary in browser local storage and attaches the token to requests. A hidden compatibility form endpoint (`/api/auth/login-form-compat`, `include_in_schema=False`) exists for FastAPI OAuth tooling.
 
 ### 5.2 Farm and buyer management
 
@@ -197,20 +197,23 @@ The winner is written to `ml/models/yield_model.pkl` and loaded lazily by `ml/in
 | Area | Endpoint | Auth / role |
 | --- | --- | --- |
 | Service | `GET /` | Public |
-| Authentication | `POST /api/auth/register`, `POST /api/auth/login` | Public |
-| Password recovery | `POST /api/auth/forgot-password`, `POST /api/auth/reset-password` | Public development flow |
+| Authentication | `POST /api/auth/farmer/register`, `POST /api/auth/farmer/login`, `POST /api/auth/buyer/register`, `POST /api/auth/buyer/login` | Public (role fixed by endpoint; rate limited) |
+| Legacy auth | `POST /api/auth/register`, `POST /api/auth/login` | Public (rate limited; `StrictUserRegister` password rules) |
+| Password recovery | `POST /api/auth/forgot-password`, `POST /api/auth/reset-password` | Public (rate limited; generic response; token logged to console in `APP_ENV=development` only) |
 | Crops | `GET /api/crops` | Public |
-| Farms | `POST /api/farms` | Farmer |
-|  | `GET /api/farms`, `GET /api/farms/{id}` | Authenticated |
-| Buyer profiles | `POST /api/buyers`, `GET /api/buyers/me`, `PUT /api/buyers/{id}` | Buyer |
-|  | `GET /api/buyers/{id}` | Public route in current code |
+| Farms | `POST /api/farms`, `GET /api/farms` | Farmer (`get_current_farmer`; own farms only) |
+|  | `GET /api/farms/{id}`, `DELETE /api/farms/{id}` | Farmer (owner only; 403 for non-owner/buyer) |
+| Buyer profiles | `POST /api/buyers`, `GET /api/buyers/me` | Buyer |
+|  | `PUT /api/buyers/{id}` | Buyer (owner only; 403 on non-owner) |
+|  | `GET /api/buyers/{id}` | Any authenticated user (contact info redacted for non-owners) |
 | Buyer demand | `POST /api/demand`, `GET /api/demand/me` | Buyer |
-|  | `GET /api/demand`, `GET /api/demand/buyer/{buyer_id}` | Public route in current code |
-| Prediction | `POST /api/predictions/biomass`, `GET /api/predictions/{farm_id}` | Authenticated |
-| Matching | `GET /api/matching/{farm_id}` | Authenticated |
-| GIS | `GET /api/gis/nearby-buyers`, `GET /api/gis/nearby-farms` | Authenticated |
+|  | `GET /api/demand`, `GET /api/demand/buyer/{buyer_id}` | Any authenticated user (nested buyer contact info redacted for non-owners) |
+| Prediction | `POST /api/predictions/biomass`, `GET /api/predictions/{farm_id}` | Farm owner only (`get_current_user` + `farm.farmer_id == current_user.id`; 403 on non-owner/buyer) |
+| Matching | `GET /api/matching/{farm_id}` | Farm owner only (returns unredacted matched buyer contact info per Decision D-02) |
+| GIS | `GET /api/gis/nearby-buyers` | Farm owner only (redacts non-owner buyer contact info; `radius_km` 1.0–100.0) |
+|  | `GET /api/gis/nearby-farms` | Buyer (owner profile only; `radius_km` 1.0–100.0) |
 
-FastAPI’s live API documentation is available at `/docs` while the backend is running.
+FastAPI’s live API documentation is available at `/docs` while the backend is running with `APP_ENV=development`.
 
 ## 9. Known limitations and assumptions
 
@@ -218,20 +221,23 @@ FastAPI’s live API documentation is available at `/docs` while the backend is 
 - Training temperature is a climatological approximation, not measured observed temperature.
 - Seeded farms, buyers, demand, residue coefficients, base prices, freight rate, fallback yield, score weights, and radius rules are prototype assumptions, not validated operational policy.
 - Price estimation is internal supply/demand arithmetic, not a live mandi or contract-price feed.
-- Password reset returns a signed reset token in the API response; no email delivery is implemented.
+- Password reset logs the token to the server console/stdout only when `APP_ENV=development` (never returned in HTTP responses); no email or OTP delivery is implemented.
+- Rate limiting and consumed reset-token JTI state are held in process-local memory; horizontal multi-worker deployments require Redis.
+- Frontend authentication state uses `localStorage` with 24-hour access tokens and no refresh-token rotation (`SEC-08` out of scope for Sprint 2).
 - SQLite tables are created automatically. There are no Alembic migrations, production backups, or PostGIS spatial indexes.
-- The prediction service stores the fixed yield version `random_forest_v1.0`, while the committed training report selects XGBoost. This metadata inconsistency must be resolved before production use.
-- Frontend authentication state is local-storage based; production deployment needs stronger security controls, token lifecycle handling, and secure operational configuration.
+- The prediction service stores the fixed yield version `random_forest_v1.0` and hardcoded `confidence=0.92`, while the committed training report selects XGBoost. This metadata and uncertainty inconsistency must be resolved before production use.
 
 ## 10. Testing coverage
 
-The repository includes 35 test cases across `tests/test_bioplan.py` and `tests/test_data_ingestion.py`. Coverage includes ML inference availability, transport and profit formulas, price estimation, match scoring, root/crop/auth/farm/buyer/prediction endpoints, GIS proximity, matching execution, raw-schema validation, missing-data policy, feature engineering, reproducibility, and isolation of the deprecated synthetic-data path.
+The repository includes **75 test cases** across `tests/test_bioplan.py`, `tests/test_data_ingestion.py`, `tests/test_authorization.py`, and `tests/test_security.py`. Coverage includes ML inference availability, transport and profit formulas, price estimation, match scoring, root/crop/auth/farm/buyer/prediction endpoints, GIS proximity, matching execution, JWT startup validation and token-type segregation, RBAC/IDOR/ownership denial, buyer contact redaction, rate limiting, seed environment gating, OWASP headers, raw-schema validation, missing-data policy, feature engineering, reproducibility, and isolation of the deprecated synthetic-data path.
 
 Run them after installing Python dependencies:
 
 ```bash
 python3 -m pytest -q
 ```
+
+(On Windows PowerShell: `.\.venv\Scripts\python.exe -m pytest -q`.)
 
 ## 11. Installation and execution
 
@@ -242,9 +248,12 @@ python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env
-python3 database/seed/seed.py
+# Generate a 64-char hex JWT_SECRET and set JWT_SECRET and APP_ENV=development in .env
+APP_ENV=development SEED_DEV_PASSWORD="<your-dev-password>" python3 database/seed/seed.py
 uvicorn backend.app.main:app --reload
 ```
+
+(`database/seed/seed.py` does not call `load_dotenv()`, so `APP_ENV=development` and `SEED_DEV_PASSWORD` must be set in the shell when running it directly.)
 
 In another terminal:
 
@@ -260,7 +269,7 @@ Use `npm run build` to create a production frontend bundle and `npm run lint` fo
 
 1. Integrate a trusted live weather API and populate `WeatherData` to replace fallback temperature/rainfall values.
 2. Move to managed PostgreSQL with Alembic migrations, backups, indexes, and PostGIS where appropriate.
-3. Implement a real email- or OTP-based password-reset workflow rather than returning a token to the caller.
+3. Implement a real email- or OTP-based password-reset workflow rather than dev-only console token logging.
 4. Replace static base prices with contracted rates and/or mandi-market feeds, including a controlled `DATA_GOV_IN_API_KEY` refresh process.
 5. Add more crops, geographically validated residue/recovery coefficients, and crop-specific availability assumptions.
 6. Deliver a PWA or native mobile interface designed for field use, offline drafts, and low-bandwidth synchronisation.
@@ -268,5 +277,5 @@ Use `npm run build` to create a production frontend bundle and `npm run lint` fo
 8. Automate model retraining with dataset versioning, per-region evaluation, feature monitoring, and drift alerts.
 9. Add a role-based administrator dashboard for data quality, user support, procurement oversight, and aggregate analytics.
 10. Extend current multilingual UI work with voice input/output in regional languages, subject to human-language review.
-11. Add rate limiting, audit trails, structured logs, health monitoring, alerts, and production observability.
-12. Align the persisted yield model-version label with the actually deployed serialized pipeline (currently XGBoost in the comparison report).
+11. Externalize rate-limiting/reset-token state to Redis and add audit trails, structured logs, health monitoring, alerts, and production deployment configuration.
+12. Align the persisted yield model-version label and honest uncertainty metadata with the actually deployed serialized pipeline (currently XGBoost in the comparison report).

@@ -1,12 +1,23 @@
 # BioPlan AI — API Contracts
 
-This document formalises the cross-member API contracts agreed between **Member 2 (Backend Security & Auth)**, **Member 3 (ML & Data)**, and **Member 4 (Frontend UI/UX)**.
+This document formalises the cross-member API contracts agreed between **Member 2 (Backend Security & Auth — Sprint 2 complete)** and **Member 3 (Data, ML, Infra & Frontend — merged from former Member 4 role)**.
+
+## Contract Implementation Status
+
+| ID | Contract | Status | Proving File(s) | Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| **C-01** | Role-specific registration and login | **PARTIAL** | `backend/app/api/auth.py`, `backend/app/schemas/schemas.py`, `database/models.py` | Endpoints implemented; `phone` is accepted and validated in `FarmerRegisterRequest`/`BuyerRegisterRequest` but not stored in `User` or returned in `UserResponse`. |
+| **C-02** | Secure password recovery | **IMPLEMENTED** | `backend/app/api/auth.py`, `backend/app/auth_utils.py`, `backend/app/schemas/schemas.py` | Uniform 200 response (no token leak), dev-only console log, single-use `jti` + `pw_fp` invalidation. |
+| **C-03** | Prediction response additive extensions (`inputs_used`, `uncertainty`, `model_version`) | **PLANNED** | `backend/app/schemas/schemas.py`, `backend/app/services/biomass.py`, `backend/app/api/predictions.py` | Not yet implemented; `BiomassPredictionResponse` still returns static `confidence=0.92` and `model_version` strings without `inputs_used` or `uncertainty`. |
+| **C-04** | Sanitized farm view for buyers (Decision D-01) | **PLANNED** | `backend/app/api/gis.py`, `backend/app/schemas/schemas.py` | Not yet implemented; `GET /api/gis/nearby-farms` currently returns full `FarmResponse` (deferred for joint Member 3 backend + frontend change). |
+| **C-05** | Validation rules specification | **PARTIAL** | `backend/app/schemas/schemas.py` | Password complexity, `EmailStr`, and `phone` regex are enforced; `company_name` max length is 100 (not 150); `name` control-char check is not yet implemented; Pydantic returns per-rule messages. |
+| **C-06** | Standard error format & rate limiting | **IMPLEMENTED** | `backend/app/main.py`, `backend/app/api/auth.py` | Standard `{"detail": ...}` error format and `429` + `Retry-After: 60` on auth rate limits. |
 
 ---
 
 ## 1. Authentication Contracts
 
-### C-01: Role-Specific Registration and Login
+### C-01: Role-Specific Registration and Login — **PARTIAL** (`backend/app/api/auth.py`, `backend/app/schemas/schemas.py`, `database/models.py`)
 
 Endpoints:
 - `POST /api/auth/farmer/register`
@@ -19,20 +30,20 @@ Endpoints:
 {
   "name": "Ramesh Kumar",
   "email": "ramesh@example.com",
-  "password": "SecurePassword123!",
+  "password": "ExampleUserPass99!",
   "phone": "9876543210"
 }
 ```
-*Note: `phone` is optional.*
+*Note: `phone` is optional. In current code (`database/models.py`, `backend/app/api/auth.py`), `phone` is accepted and regex-validated on the request body, **not stored** on `User`, and **not returned** in the response.*
 
-#### Registration Response (HTTP 201)
+#### Registration Response (HTTP 201 — actual `UserResponse` shape in `schemas.py`)
 ```json
 {
   "id": 1,
   "name": "Ramesh Kumar",
   "email": "ramesh@example.com",
   "role": "farmer",
-  "phone": "9876543210"
+  "created_at": "2026-12-02T12:00:00"
 }
 ```
 
@@ -40,7 +51,7 @@ Endpoints:
 ```json
 {
   "email": "ramesh@example.com",
-  "password": "SecurePassword123!"
+  "password": "ExampleUserPass99!"
 }
 ```
 
@@ -54,15 +65,15 @@ Endpoints:
 ```
 
 #### Error Behaviors
-- **Role Mismatch on Login:** If a registered `farmer` tries to log in at `/api/auth/buyer/login` (or vice versa), the server returns:
+- **Role Mismatch or Invalid Credentials on Login:** If a registered `farmer` tries to log in at `/api/auth/buyer/login` (or vice versa), or credentials are invalid, the server returns (`backend/app/api/auth.py`):
   - **Status:** `401 Unauthorized`
-  - **Body:** `{"detail": "Incorrect email, password, or role mismatch"}`
+  - **Body:** `{"detail": "Incorrect email, password, or account role"}`
 - **Duplicate Email:** Returns `400 Bad Request` with `{"detail": "Email is already registered"}`.
-- **Validation Failure:** Returns `422 Unprocessable Entity` with details.
+- **Validation Failure:** Returns `422 Unprocessable Entity` with FastAPI/Pydantic validation details.
 
 ---
 
-### C-02: Secure Password Recovery
+### C-02: Secure Password Recovery — **IMPLEMENTED** (`backend/app/api/auth.py`, `backend/app/auth_utils.py`, `backend/app/schemas/schemas.py`)
 
 #### Forgot Password Request
 `POST /api/auth/forgot-password`
@@ -76,19 +87,20 @@ Endpoints:
 Regardless of whether the email is registered or not (preventing user enumeration):
 ```json
 {
-  "message": "If this email is registered, password reset instructions have been generated."
+  "message": "If your email is registered in our system, password reset instructions have been generated."
 }
 ```
-*Security rule:* **No reset token is ever returned in this response.** In development mode (`APP_ENV=development`), the token is logged to the server console.
+*Security rule:* **No reset token is ever returned in this response.** In development mode (`APP_ENV=development`), the token is logged to the server console/logger.
 
 #### Reset Password Request
 `POST /api/auth/reset-password`
 ```json
 {
   "token": "reset-token-string",
-  "new_password": "NewSecurePassword123!"
+  "new_password": "NewExampleUserPass99!"
 }
 ```
+*(Optional `email` field is also accepted by `StrictResetPasswordRequest`; if supplied, it must match the token subject.)*
 
 #### Reset Password Response (HTTP 200)
 ```json
@@ -101,13 +113,13 @@ Regardless of whether the email is registered or not (preventing user enumeratio
 
 ## 2. Farm and Prediction Contracts
 
-### C-03: Prediction Response Shape (Additive Extensions)
+### C-03: Prediction Response Shape (Additive Extensions) — **PLANNED** (`backend/app/schemas/schemas.py`, `backend/app/services/biomass.py`, `backend/app/api/predictions.py`)
 
 Endpoints:
 - `POST /api/predictions/biomass`
 - `GET /api/predictions/{farm_id}`
 
-The existing fields remain unchanged. The additive fields include:
+Target additive shape (not yet implemented in code; current `BiomassPredictionResponse` returns `id`, `farm_id`, `biomass_quantity`, `availability_start`, `availability_end`, `confidence`, `model_version`):
 ```json
 {
   "id": 1,
@@ -134,13 +146,11 @@ The existing fields remain unchanged. The additive fields include:
 
 ---
 
-### C-04: Sanitized Farm View for Buyers (Decision D-01)
+### C-04: Sanitized Farm View for Buyers (Decision D-01) — **PLANNED** (`backend/app/api/gis.py`, `backend/app/schemas/schemas.py`)
 
 Endpoint: `GET /api/gis/nearby-farms`
 
-When a buyer searches for nearby farms, private identifiers (farmer full name, personal phone, exact farm sub-plot) are withheld.
-
-#### Response Item Shape
+Target reduced payload (not yet implemented in code; `gis.py` currently returns `NearbyFarmResponse` with full `FarmResponse` so `BuyerDashboard.jsx` and `BiomassMap.jsx` continue working until Member 3 updates backend + frontend together):
 ```json
 {
   "farm": {
@@ -160,21 +170,21 @@ When a buyer searches for nearby farms, private identifiers (farmer full name, p
 
 ---
 
-## 3. Validation Rules Specification (C-05)
+## 3. Validation Rules Specification (C-05) — **PARTIAL** (`backend/app/schemas/schemas.py`)
 
-| Field | Rule | Error Message |
-| :--- | :--- | :--- |
-| `email` | Standard valid email RFC 5322 via `EmailStr` | `Invalid email address` |
-| `password` | Min 10 chars, at least 1 letter, at least 1 digit, max 72 bytes | `Password must be 10-72 characters long and contain both letters and numbers` |
-| `phone` | Optional; if present, exactly 10 digits starting with 6-9 (`^[6-9]\d{9}$`) | `Invalid phone number format. Must be a 10-digit Indian mobile number` |
-| `name` | Min 2 chars, max 100 chars, no control characters | `Name must be between 2 and 100 characters` |
-| `company_name` | Min 2 chars, max 150 chars | `Company name must be between 2 and 150 characters` |
+| Field | Implemented Rule in `schemas.py` | Actual Error Message(s) in Code | Status / Gap |
+| :--- | :--- | :--- | :--- |
+| `email` | `EmailStr` validation (`FarmerRegisterRequest`, `BuyerRegisterRequest`, `UserRegister`, `UserLogin`, `RoleLoginRequest`, `ForgotPasswordRequest`) | Standard Pydantic `EmailStr` 422 message | Implemented |
+| `password` | `validate_password_complexity` (`FarmerRegisterRequest`, `BuyerRegisterRequest`, `StrictUserRegister`, `StrictResetPasswordRequest`): `len >= 10`, `len(utf8) <= 72`, `>= 1` ASCII letter, `>= 1` digit | `"Password must be at least 10 characters long"`, `"Password cannot exceed 72 bytes"`, `"Password must contain at least one letter"`, `"Password must contain at least one digit"` (plus Pydantic `min_length=10` / `max_length=72` on `FarmerRegisterRequest`/`BuyerRegisterRequest`) | Implemented |
+| `phone` | Optional (`None` allowed); if present, matches `^[6-9]\d{9}$` (`FarmerRegisterRequest`, `BuyerRegisterRequest`) | Standard Pydantic `string_pattern_mismatch` 422 message | Partial (validated on input, not stored in `User`) |
+| `name` | `min_length=2, max_length=100` on `FarmerRegisterRequest`/`BuyerRegisterRequest` (`max_length=50` on legacy `UserRegister`) | Standard Pydantic `string_too_short` / `string_too_long` 422 message | Partial (control-character rejection not yet implemented) |
+| `company_name` | `min_length=2, max_length=100` (`BuyerCreate`) | Standard Pydantic `string_too_short` / `string_too_long` 422 message | Implemented (`max_length` is 100 in `schemas.py`, not 150) |
 
 ---
 
-## 4. Standard Error Format & Rate Limiting (C-06)
+## 4. Standard Error Format & Rate Limiting (C-06) — **IMPLEMENTED** (`backend/app/main.py`, `backend/app/api/auth.py`)
 
-All API errors return standard FastAPI error detail:
+All API errors return standard FastAPI error detail (and unhandled 500s return `{"detail": "An internal server error occurred. Please contact support."}`):
 ```json
 {
   "detail": "Error description message"
@@ -182,13 +192,13 @@ All API errors return standard FastAPI error detail:
 ```
 
 ### Rate Limiting (HTTP 429)
-When rate limits are exceeded (e.g. login brute-force):
+When rate limits are exceeded (per-process in-memory sliding windows in `backend/app/api/auth.py`: 5 failed logins/min per `(IP, email)`, 15 registrations/min per IP, 3 forgot-password requests/hr per IP, 5 reset-password attempts/15min per IP):
 - **Status:** `429 Too Many Requests`
-- **Header:** `Retry-After: <seconds>`
+- **Header:** `Retry-After: 60`
 - **Body:**
 ```json
 {
-  "detail": "Too many requests. Please try again in 60 seconds."
+  "detail": "Too many attempts. Please try again later."
 }
 ```
 

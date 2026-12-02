@@ -2,9 +2,9 @@
 
 ## About
 
-BioPlan AI is a full-stack platform designed to connect farmers generating agricultural residue with industrial buyers. By providing AI-driven crop yield and biomass estimates alongside a geospatial matching engine, it helps farmers monetize their stubble (rather than burning it) and allows buyers to secure their biomass supply chains efficiently based on transport cost and price.
+BioPlan AI is a full-stack platform designed to connect farmers generating agricultural residue with industrial buyers. It combines an ML-based crop yield prediction model with deterministic biomass, transport-cost, indicative pricing, and geospatial buyer-matching formulas to help farmers evaluate residue supply options and buyers locate nearby agricultural feedstock.
 
-The application combines a React dashboard, a FastAPI backend, Leaflet GIS proximity routing, and an XGBoost ML inference pipeline trained on real Indian agricultural and meteorological data.
+The application combines a React dashboard, a FastAPI backend, Leaflet GIS proximity search (Haversine distance), and an XGBoost yield-regression pipeline trained on historical Indian agricultural and meteorological normal data.
 
 > **Note:** This repository is a prototype and decision-support tool, not a production procurement, pricing, or agronomic advisory system. See [Known limitations](#known-limitations) before relying on its estimates.
 
@@ -54,34 +54,64 @@ processed training CSV → model evaluation → yield_model.pkl
 
 Prerequisites: Python 3.10+ and Node.js 20+ are recommended.
 
-1. Create and activate a Python virtual environment from the repository root.
+1. Create and activate a Python virtual environment from the repository root, then install Python dependencies.
 
+   **Linux / macOS (bash):**
    ```bash
    python3 -m venv .venv
    source .venv/bin/activate
    pip install -r requirements.txt
    ```
 
-2. Create your local configuration. The backend defaults to a SQLite database in the repository root when no `.env` file exists.
+   **Windows (PowerShell):**
+   ```powershell
+   python -m venv .venv
+   .\.venv\Scripts\Activate.ps1
+   pip install -r requirements.txt
+   ```
 
+2. Create your local `.env` configuration and set a valid `JWT_SECRET` (at least 32 characters; startup fails if left unset or set to the `.env.example` placeholder). Set `APP_ENV=development` in `.env` for local development (enables dev console reset-token logging and allows Swagger `/docs` assets without strict CSP).
+
+   **Linux / macOS (bash):**
    ```bash
    cp .env.example .env
+   python3 -c "import secrets; print(secrets.token_hex(32))"
    ```
 
-   Before exposing the API outside local development, replace `JWT_SECRET`, restrict `CORS_ALLOWED_ORIGINS`, and use a managed database.
+   **Windows (PowerShell):**
+   ```powershell
+   Copy-Item .env.example .env
+   .\.venv\Scripts\python.exe -c "import secrets; print(secrets.token_hex(32))"
+   ```
 
-3. Seed local crops, a sample farmer/farm, and buyer demand data.
+   Open `.env` and set:
+   - `JWT_SECRET=<paste-generated-64-char-hex-key>`
+   - `APP_ENV=development`
 
+   Before exposing the API outside local development, generate a fresh `JWT_SECRET`, set `APP_ENV=production`, restrict `CORS_ALLOWED_ORIGINS`, and use a managed database.
+
+3. Seed local crops and (optionally, for local development) sample farmer/buyer accounts, farms, and demands.
+
+   > **Important:** `database/seed/seed.py` does **not** call `load_dotenv()`. When running `seed.py` directly, you must export `APP_ENV=development` and `SEED_DEV_PASSWORD` in your shell environment; otherwise `seed.py` seeds only the 5 crops and skips all demo user accounts, farms, and buyer records. Never commit or hardcode a real password.
+
+   **Linux / macOS (bash):**
    ```bash
-   python3 database/seed/seed.py
+   APP_ENV=development SEED_DEV_PASSWORD="<your-dev-password>" python3 database/seed/seed.py
    ```
 
-   Development logins use `BioPlan2026!SecureDev` (configured via `SEED_DEV_PASSWORD` in `.env` when `APP_ENV=development`):
+   **Windows (PowerShell):**
+   ```powershell
+   $env:APP_ENV = "development"
+   $env:SEED_DEV_PASSWORD = "<your-dev-password>"
+   .\.venv\Scripts\python.exe database/seed/seed.py
+   ```
+
+   When seeded with `APP_ENV=development` and `SEED_DEV_PASSWORD` set, the development accounts use the password you supplied in `SEED_DEV_PASSWORD`:
 
    | Role | Email | Password |
    | --- | --- | --- |
-   | Farmer | `farmer@bioplan.com` | `BioPlan2026!SecureDev` |
-   | Buyer | `buyer@bioplan.com` | `BioPlan2026!SecureDev` |
+   | Farmer | `farmer@bioplan.com` | Value of `SEED_DEV_PASSWORD` |
+   | Buyer | `buyer@bioplan.com`, `buyer1@bioplan.com`..`buyer8@bioplan.com` | Value of `SEED_DEV_PASSWORD` |
 
 4. Start the API from the repository root.
 
@@ -89,7 +119,9 @@ Prerequisites: Python 3.10+ and Node.js 20+ are recommended.
    uvicorn backend.app.main:app --reload --host 0.0.0.0 --port 8000
    ```
 
-   API documentation is available at `http://localhost:8000/docs`.
+   (On Windows PowerShell with the `.venv` active, or via `.\.venv\Scripts\python.exe -m uvicorn backend.app.main:app --reload --host 0.0.0.0 --port 8000`.)
+
+   API documentation is available at `http://localhost:8000/docs` when `APP_ENV=development`.
 
 5. In a second terminal, install and start the frontend.
 
@@ -130,38 +162,42 @@ The availability period is the stated harvest date through 45 days later. Crop r
 
 ## API overview
 
-<!-- SEC-10: Complete API Authentication & Permissions Matrix -->
-All protected routes require an `Authorization: Bearer <access_token>` header. Access tokens are validated for cryptographic signature, expiration, and token type segregation (`type: access`). Password reset tokens are segregated (`type: password_reset`) and strictly rejected by resource routes.
+<!-- INT-02: Verified against running FastAPI /openapi.json and code auth dependencies -->
+All protected routes require an `Authorization: Bearer <access_token>` header. Access tokens are validated for cryptographic signature, expiration, token type segregation (`type: access`), and password-hash fingerprint (`pw_fp`). Password reset tokens are segregated (`type: password_reset`) and strictly rejected by resource routes.
 
-| Area | Endpoint | Method | Required Role | Auth / Ownership Rules |
+| Area | Endpoint | Method | Access Rule | Auth / Ownership Details |
 | :--- | :--- | :---: | :---: | :--- |
 | **Health** | `/` | `GET` | Public | Open access; returns API status and OWASP security headers. |
 | **Crops** | `/api/crops` | `GET` | Public | Open access; returns list of supported crops and recovery coefficients. |
-| **Auth** | `/api/auth/farmer/register` | `POST` | Public | Enforces min 10-char password complexity & phone regex; registers farmer. |
-| | `/api/auth/farmer/login` | `POST` | Public | Authenticates farmer credentials; returns Bearer JWT. Rejects non-farmer roles. |
-| | `/api/auth/buyer/register` | `POST` | Public | Enforces min 10-char password complexity & phone regex; registers buyer. |
-| | `/api/auth/buyer/login` | `POST` | Public | Authenticates buyer credentials; returns Bearer JWT. Rejects non-buyer roles. |
-| | `/api/auth/register` | `POST` | Public | Legacy registration endpoint (backward-compatible). |
-| | `/api/auth/login` | `POST` | Public | Legacy login endpoint (rate limited: 5 failed attempts/min). |
-| | `/api/auth/forgot-password` | `POST` | Public | Rate limited (3 req/hr); returns uniform message without leaking token. |
-| | `/api/auth/reset-password` | `POST` | Public | Consumes single-use reset token; updates account password. |
-| **Farms** | `/api/farms` | `POST` | Farmer | Creates farm under authenticated farmer. |
-| | `/api/farms` | `GET` | Farmer | Returns all farms owned by authenticated farmer. |
-| | `/api/farms/{id}` | `GET` | Farmer | Ownership enforced: returns 403 if requester does not own the farm. |
-| **Predictions** | `/api/predictions/biomass` | `POST` | Farmer | Generates biomass prediction; requires farm ownership (403 on IDOR). |
-| | `/api/predictions/{farm_id}` | `GET` | Farmer | Returns predictions for farm; requires farm ownership (403 on IDOR). |
-| **Matching** | `/api/matching/{farm_id}` | `GET` | Farmer | Runs matching engine; requires farm ownership (403 on IDOR). |
-| **GIS** | `/api/gis/nearby-buyers` | `GET` | Farmer | Returns nearby buyers; requires farm ownership (403 on IDOR). |
-| | `/api/gis/nearby-farms` | `GET` | Buyer | Returns nearby farms; requires buyer role and buyer profile ownership. |
-| **Buyers & Demand** | `/api/buyers` | `POST` | Buyer | Creates buyer industrial facility profile. |
-| | `/api/buyers/me` | `GET` | Buyer | Returns profile of authenticated buyer. |
-| | `/api/buyers/{id}` | `GET` | Any Auth | Returns buyer profile; redacts contact info unless requester owns profile. |
-| | `/api/demand` | `POST` | Buyer | Posts new procurement demand for authenticated buyer. |
-| | `/api/demand` | `GET` | Any Auth | Lists active buyer demands. |
-| | `/api/demand/me` | `GET` | Buyer | Lists demands for authenticated buyer. |
-| | `/api/demand/buyer/{buyer_id}` | `GET` | Any Auth | Lists demands for a specific buyer. |
+| **Auth** | `/api/auth/farmer/register` | `POST` | Public | Registers `farmer` (role fixed by endpoint); enforces 10–72 byte letter+digit password and optional Indian mobile regex; IP rate limited (15/min). |
+| | `/api/auth/farmer/login` | `POST` | Public | Authenticates farmer credentials; returns Bearer JWT. Rejects non-farmer roles with 401; rate limited (5 failed/min per IP+email). |
+| | `/api/auth/buyer/register` | `POST` | Public | Registers `buyer` (role fixed by endpoint); enforces 10–72 byte letter+digit password and optional Indian mobile regex; IP rate limited (15/min). |
+| | `/api/auth/buyer/login` | `POST` | Public | Authenticates buyer credentials; returns Bearer JWT. Rejects non-buyer roles with 401; rate limited (5 failed/min per IP+email). |
+| | `/api/auth/register` | `POST` | Public | Legacy registration endpoint (`StrictUserRegister` password complexity enforced); IP rate limited (15/min). |
+| | `/api/auth/login` | `POST` | Public | Legacy login endpoint; rate limited (5 failed/min per IP+email). |
+| | `/api/auth/forgot-password` | `POST` | Public | Rate limited (3 req/hr per IP); returns uniform 200 message without leaking token (logs to console only when `APP_ENV=development`). |
+| | `/api/auth/reset-password` | `POST` | Public | Rate limited (5 req/15min per IP); consumes single-use reset token, enforces password complexity, invalidates prior tokens via `pw_fp`. |
+| **Farms** | `/api/farms` | `POST` | Farmer | `get_current_farmer` (buyers receive 403); creates farm under authenticated farmer. |
+| | `/api/farms` | `GET` | Farmer | `get_current_farmer` (buyers receive 403); returns only farms owned by authenticated farmer. |
+| | `/api/farms/{id}` | `GET` | Farmer (owner only) | `get_current_farmer` + ownership check (`farm.farmer_id == current_user.id`); returns 403 for non-owner farmers and buyers, 404 if missing. |
+| | `/api/farms/{id}` | `DELETE` | Farmer (owner only) | `get_current_farmer` + ownership check; deletes owned farm and cascades related records (403 on non-owner/buyer, 404 if missing). |
+| **Predictions** | `/api/predictions/biomass` | `POST` | Owner only | Requires authenticated farm owner (`get_current_user` + `farm.farmer_id == current_user.id`; non-owners/buyers get 403, 404 if farm missing). |
+| | `/api/predictions/{farm_id}` | `GET` | Owner only | Requires authenticated farm owner (`get_current_user` + `farm.farmer_id == current_user.id`; non-owners/buyers get 403, 404 if farm missing). |
+| **Matching** | `/api/matching/{farm_id}` | `GET` | Owner only | Runs matching engine; requires authenticated farm owner (403 on non-owner/buyer). Returns unredacted matched buyer contact info (Decision D-02). |
+| **GIS** | `/api/gis/nearby-buyers` | `GET` | Owner only | Requires authenticated farm owner (403 on non-owner/buyer); `radius_km` bounded `1.0`–`100.0`; redacts non-owner buyer `contact_information`. |
+| | `/api/gis/nearby-farms` | `GET` | Buyer (owner only) | `get_current_buyer` (farmers receive 403); uses authenticated buyer's own profile (or verifies `buyer.user_id == current_user.id`); `radius_km` `1.0`–`100.0`. |
+| **Buyers & Demand** | `/api/buyers` | `POST` | Buyer | `get_current_buyer`; creates one industrial facility profile for authenticated buyer. |
+| | `/api/buyers/me` | `GET` | Buyer | `get_current_buyer`; returns authenticated buyer's profile. |
+| | `/api/buyers/{id}` | `GET` | Any user | `get_current_user`; returns buyer profile, redacting `contact_information` unless requester owns profile. |
+| | `/api/buyers/{id}` | `PUT` | Buyer (owner only) | `get_current_buyer` + ownership check (`buyer.user_id == current_user.id`); returns 403 if non-owner, 404 if missing. |
+| | `/api/demand` | `POST` | Buyer | `get_current_buyer`; posts procurement demand for authenticated buyer's profile. |
+| | `/api/demand` | `GET` | Any user | `get_current_user`; lists active demands, redacting nested buyer `contact_information` for non-owners. |
+| | `/api/demand/me` | `GET` | Buyer | `get_current_buyer`; lists demands for authenticated buyer. |
+| | `/api/demand/buyer/{buyer_id}` | `GET` | Any user | `get_current_user`; lists demands for `buyer_id`, redacting nested buyer `contact_information` for non-owners. |
 
-For detailed threat models and defensive controls, refer to [`docs/SECURITY.md`](file:///Users/pruthvi/VITP%20Acads/Sem%205/EDI/BIOMASS/docs/SECURITY.md). Use `/docs` for interactive OpenAPI exploration.
+*(Note: `POST /api/auth/login-form-compat` is registered with `include_in_schema=False` for Swagger OAuth2 form compatibility and is intentionally omitted from `/openapi.json`; it is Public and rate-limited at 5 failed attempts/min per IP+email.)*
+
+For detailed threat models and defensive controls, refer to [docs/SECURITY.md](docs/SECURITY.md). Use `/docs` (with `APP_ENV=development`) for interactive OpenAPI exploration.
 
 ## Data and ML pipeline
 
@@ -209,9 +245,12 @@ The backend tests cover authentication, farm/buyer flows, prediction persistence
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `DATABASE_URL` | `sqlite:///./bioplan.db` | SQLAlchemy connection string. |
-| `JWT_SECRET` | development fallback | Signing key for access and reset tokens. Replace in every non-local environment. |
+| `APP_ENV` | empty (treated as `production`) | Set to `development` for local console reset logs and relaxed `/docs` CSP; missing/other values enforce production security rules. |
+| `SEED_DEV_PASSWORD` | unset | Password used by `database/seed/seed.py` for demo accounts when `APP_ENV=development` (must be set in shell when running `seed.py`). |
+| `TRUST_PROXY` | `false` | Set to `true` only behind a trusted reverse proxy so rate limiting honours `X-Forwarded-For`. |
+| `JWT_SECRET` | **none (required)** | Signing key for access and reset tokens (minimum 32 chars, non-placeholder; app refuses to start otherwise). |
 | `JWT_ALGORITHM` | `HS256` | JWT algorithm. |
-| `ACCESS_TOKEN_EXPIRE_MINUTES` | `1440` | Access-token lifetime. |
+| `ACCESS_TOKEN_EXPIRE_MINUTES` | `1440` | Access-token lifetime in minutes. |
 | `HOST` / `PORT` | `0.0.0.0` / `8000` | Backend bind settings. |
 | `CORS_ALLOWED_ORIGINS` | localhost Vite/React URLs | Comma-separated allowed origins. |
 | `COST_PER_KM` | `5.0` | Freight rate used by transport calculations. |
@@ -224,9 +263,11 @@ The backend tests cover authentication, farm/buyer flows, prediction persistence
 - `WeatherData` exists in the schema but is not populated by a live weather-ingestion service. Runtime predictions therefore use fallback temperature (25°C) and rainfall (500 mm) values.
 - Training temperature is a season/state climatological approximation, not observed IMD temperature data.
 - The seed records, buyer locations/demands, residue coefficients, base prices, freight rate, matching weights, and no-prediction yield fallback are prototype assumptions; validate them for an operational region.
-- Password-reset currently returns a signed reset token in the API response. It is a development flow, not an email-delivery implementation.
-- The API creates tables automatically and has no database migration, observability, rate limiting, authorization audit trail, or production deployment configuration.
-- The persisted biomass model-version label is `biomass_formula_v1.0`, while yield records currently use a static `random_forest_v1.0` label; retraining currently selects XGBoost. Version metadata should be aligned before production use.
+- Password-reset does not send emails or OTPs; in `APP_ENV=development`, the reset token is logged to the server console/stdout (never returned in HTTP responses).
+- Rate limiting and consumed reset-token JTI tracking use per-process in-memory state (multi-worker deployments require an external shared store such as Redis).
+- Access tokens are 24-hour JWTs without refresh-token rotation (`SEC-08` out of scope for Sprint 2).
+- The API creates tables automatically and has no database migration, observability, authorization audit trail, or production deployment configuration.
+- The persisted biomass model-version label is `biomass_formula_v1.0`, while yield records currently use a static `random_forest_v1.0` label; retraining currently selects XGBoost (and `confidence=0.92` is a static placeholder). Version metadata and uncertainty reporting are open under `DATA-02`/`DATA-03`.
 
 ## Further documentation
 
