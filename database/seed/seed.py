@@ -45,13 +45,16 @@ def seed_database():
                 db_crops[c["crop_name"]] = existing
                 print(f"Crop {c['crop_name']} already exists.")
 
-        # 2. Seed Default Users (SEC-12: Sanitized Dev Seed)
-        app_env = os.getenv("APP_ENV", "development").lower()
-        dev_seed_pw = os.getenv("SEED_DEV_PASSWORD", "BioPlan2026!SecureDev")
+        # 2. Seed Default Users (SEC-12 / INT-01: Explicit dev opt-in & no default password)
+        app_env = os.getenv("APP_ENV", "").strip().lower()
+        dev_seed_pw = os.getenv("SEED_DEV_PASSWORD")
+        seed_accounts = (app_env == "development" and bool(dev_seed_pw))
         seeded_users = {}
 
         if app_env != "development":
-            print(f"[WARNING] Refusing to seed demo user accounts: APP_ENV is '{app_env}' (must be 'development').")
+            print(f"[WARNING] Skipping demo user accounts: APP_ENV is {app_env!r} (must be explicitly set to 'development').")
+        elif not dev_seed_pw:
+            print("[WARNING] Skipping demo user accounts: SEED_DEV_PASSWORD is not set.")
         else:
             print("Seeding default users...")
             users_data = [
@@ -210,12 +213,13 @@ def seed_database():
             }
         ]
 
-        # First seed user accounts for buyers if they don't exist (SEC-12: Sanitized Dev Seed)
+        # First seed user accounts for buyers if they don't exist (SEC-12 / INT-01)
         for b_idx, b in enumerate(buyers_data):
             existing_user = db.query(User).filter(User.email == b["email"]).first()
             if not existing_user:
-                if app_env != "development":
-                    print(f"[WARNING] Skipping demo buyer user account {b['email']} (APP_ENV is '{app_env}').")
+                if not seed_accounts:
+                    skip_reason = f"APP_ENV is {app_env!r}" if app_env != "development" else "SEED_DEV_PASSWORD is not set"
+                    print(f"[WARNING] Skipping demo buyer user account {b['email']} ({skip_reason}).")
                     continue
                 buyer_user = User(
                     name=b["company_name"],

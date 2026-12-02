@@ -139,17 +139,26 @@ def client(db_session):
 @pytest.fixture(scope="module")
 def alice_token(db_session):
     alice = db_session.query(User).filter(User.email == "alice@farm.com").first()
-    return create_access_token({"sub": alice.email, "role": alice.role, "user_id": alice.id, "type": "access"})
+    return create_access_token(
+        {"sub": alice.email, "role": alice.role, "user_id": alice.id, "type": "access"},
+        password_hash=alice.password_hash,
+    )
 
 @pytest.fixture(scope="module")
 def bob_token(db_session):
     bob = db_session.query(User).filter(User.email == "bob@farm.com").first()
-    return create_access_token({"sub": bob.email, "role": bob.role, "user_id": bob.id, "type": "access"})
+    return create_access_token(
+        {"sub": bob.email, "role": bob.role, "user_id": bob.id, "type": "access"},
+        password_hash=bob.password_hash,
+    )
 
 @pytest.fixture(scope="module")
 def charlie_token(db_session):
     charlie = db_session.query(User).filter(User.email == "charlie@buyer.com").first()
-    return create_access_token({"sub": charlie.email, "role": charlie.role, "user_id": charlie.id, "type": "access"})
+    return create_access_token(
+        {"sub": charlie.email, "role": charlie.role, "user_id": charlie.id, "type": "access"},
+        password_hash=charlie.password_hash,
+    )
 
 
 # --- SEC-04 Tests: Endpoints must not be publicly accessible ---
@@ -269,9 +278,10 @@ def test_forgot_password_prevents_user_enumeration(client):
     data = r.json()
     assert "reset_token" not in data
 
-def test_reset_token_cannot_be_reused(client):
+def test_reset_token_cannot_be_reused(client, db_session):
     """SEC-02: A password reset token cannot be reused after successful password reset."""
-    reset_token = create_password_reset_token("alice@farm.com")
+    alice = db_session.query(User).filter(User.email == "alice@farm.com").first()
+    reset_token = create_password_reset_token("alice@farm.com", password_hash=alice.password_hash)
     
     # First reset should succeed
     r1 = client.post("/api/auth/reset-password", json={
@@ -484,3 +494,307 @@ def test_auth_rate_limiting(client):
     blocked_farmer = client.post("/api/auth/farmer/login", json=farmer_bad_login)
     assert blocked_farmer.status_code == 429
     assert blocked_farmer.headers.get("Retry-After") == "60"
+
+
+# --- INT-01 Hardening Tests (P2, P3, P4, P5, P7, P8, P10) ---
+
+def _register_and_login(client, role: str, email: str, password: str = "StrongPass2026!"):
+    reg_path = f"/api/auth/{role}/register"
+    login_path = f"/api/auth/{role}/login"
+    r_reg = client.post(reg_path, json={
+        "name": f"Test {role.title()}",
+        "email": email,
+        "password": password,
+    })
+    assert r_reg.status_code == 201, r_reg.text
+    r_login = client.post(login_path, json={"email": email, "password": password})
+    assert r_login.status_code == 200, r_login.text
+    return r_login.json()["access_token"]
+
+
+def test_p2_buyer_contact_redacted_on_demand_and_gis_but_kept_in_matching(client, db_session):
+    """INT-01 / P2: Buyer contact_information is redacted for non-owners on demand and GIS endpoints, kept for owner & matching."""
+    farmer_token = _register_and_login(client, "farmer", "p2_farmer@farm.com")
+    farmer_headers = {"Authorization": f"Bearer {farmer_token}"}
+
+    # Farmer creates a farm near Charlie (30.95, 75.87)
+    farm_resp = client.post("/api/farms", json={
+        "farm_name": "P2 Farmer Plot",
+        "latitude": 30.9450,
+        "longitude": 75.8650,
+        "area": 5.0,
+        "district": "Ludhiana",
+        "state": "Punjab",
+        "crops": [{
+            "crop_id": 1,
+            "season": "Kharif",
+            "cultivated_area": 5.0,
+            "expected_harvest_date": "2026-11-20",
+        }],
+    }, headers=farmer_headers)
+    assert farm_resp.status_code == 201
+    farm_id = farm_resp.json()["id"]
+
+    charlie = db_session.query(User).filter(User.email == "charlie@buyer.com").first()
+    buyer = db_session.query(Buyer).filter(Buyer.user_id == charlie.id).first()
+    charlie_login = client.post("/api/auth/buyer/login", json={
+        "email": "charlie@buyer.com",
+        "password": "ValidPass123!",
+    })
+    assert charlie_login.status_code == 200
+    charlie_headers = {"Authorization": f"Bearer {charlie_login.json()['access_token']}"}
+
+    redacted_msg = "[Contact details available upon confirmed match]"
+
+    # 1. GET /api/demand (non-owner farmer)
+    r_demands = client.get("/api/demand", headers=farmer_headers)
+    assert r_demands.status_code == 200
+    charlie_demands = [d for d in r_demands.json() if d["buyer_id"] == buyer.id]
+    assert len(charlie_demands) >= 1
+    assert charlie_demands[0]["buyer"]["contact_information"] == redacted_msg
+
+    # 2. GET /api/demand/buyer/{buyer_id} (non-owner farmer)
+    r_buyer_demands = client.get(f"/api/demand/buyer/{buyer.id}", headers=farmer_headers)
+    assert r_buyer_demands.status_code == 200
+    assert r_buyer_demands.json()[0]["buyer"]["contact_information"] == redacted_msg
+
+    # 3. GET /api/gis/nearby-buyers (non-owner farmer)
+    r_nearby = client.get(f"/api/gis/nearby-buyers?farm_id={farm_id}&radius_km=50", headers=farmer_headers)
+    assert r_nearby.status_code == 200
+    charlie_nearby = [item for item in r_nearby.json() if item["buyer"]["id"] == buyer.id]
+    assert len(charlie_nearby) == 1
+    assert charlie_nearby[0]["buyer"]["contact_information"] == redacted_msg
+
+    # 4. Owner still sees full contact_information on /api/demand and /api/demand/buyer/{buyer_id}
+    r_owner_demands = client.get(f"/api/demand/buyer/{buyer.id}", headers=charlie_headers)
+    assert r_owner_demands.status_code == 200
+    assert "charlie_private@biopower.com" in r_owner_demands.json()[0]["buyer"]["contact_information"]
+
+    # 5. Decision D-02: farm owner still receives buyer contact details in /api/matching/{farm_id}
+    r_match = client.get(f"/api/matching/{farm_id}", headers=farmer_headers)
+    assert r_match.status_code == 200
+    matched_charlie = [m for m in r_match.json()["matches"] if m["buyer_id"] == buyer.id]
+    assert len(matched_charlie) >= 1
+    assert "charlie_private@biopower.com" in matched_charlie[0]["buyer"]["contact_information"]
+
+
+def test_p3_buyer_blocked_from_farm_endpoints(client, charlie_token, db_session):
+    """INT-01 / P3: GET /api/farms and GET /api/farms/{id} are farmer-only and owner-only."""
+    alice = db_session.query(User).filter(User.email == "alice@farm.com").first()
+    alice_farm = db_session.query(Farm).filter(Farm.farmer_id == alice.id).first()
+    buyer_headers = {"Authorization": f"Bearer {charlie_token}"}
+
+    r_list = client.get("/api/farms", headers=buyer_headers)
+    assert r_list.status_code == 403, f"Buyer should get 403 from GET /api/farms, got {r_list.status_code}"
+
+    r_detail = client.get(f"/api/farms/{alice_farm.id}", headers=buyer_headers)
+    assert r_detail.status_code == 403, f"Buyer should get 403 from GET /api/farms/{{id}}, got {r_detail.status_code}"
+
+
+def test_p4_gis_nearby_farms_profile_bound_and_radius_limited(client):
+    """INT-01 / P4: nearby-farms uses only buyer's own profile (no arbitrary lat/lon) and radius_km is 1-100 on both GIS routes."""
+    # Buyer with NO profile cannot query nearby-farms even if passing latitude/longitude
+    no_prof_token = _register_and_login(client, "buyer", "p4_noprofile@buyer.com")
+    no_prof_headers = {"Authorization": f"Bearer {no_prof_token}"}
+    r_no_prof = client.get(
+        "/api/gis/nearby-farms?latitude=30.9000&longitude=75.8500&radius_km=50",
+        headers=no_prof_headers,
+    )
+    assert r_no_prof.status_code == 400, (
+        f"Buyer without profile must not query arbitrary lat/lon; got {r_no_prof.status_code}"
+    )
+
+    # Buyer WITH profile at (10.0, 76.0) cannot override coordinates to find Punjab farms (~30.9, 75.85)
+    prof_token = _register_and_login(client, "buyer", "p4_withprofile@buyer.com")
+    prof_headers = {"Authorization": f"Bearer {prof_token}"}
+    r_create = client.post("/api/buyers", json={
+        "company_name": "Kerala Bio",
+        "latitude": 10.0,
+        "longitude": 76.0,
+        "contact_information": "kerala@bio.com",
+    }, headers=prof_headers)
+    assert r_create.status_code == 201
+
+    r_override = client.get(
+        "/api/gis/nearby-farms?latitude=30.9000&longitude=75.8500&radius_km=50",
+        headers=prof_headers,
+    )
+    assert r_override.status_code == 200
+    assert r_override.json() == [], "Arbitrary latitude/longitude params must not override buyer profile"
+
+    # Radius bounds (1-100) enforced on both GIS endpoints
+    for bad_radius in (0, 0.5, 101, 5000):
+        r_bad_farms = client.get(f"/api/gis/nearby-farms?radius_km={bad_radius}", headers=prof_headers)
+        assert r_bad_farms.status_code == 422, f"Expected 422 for radius_km={bad_radius}, got {r_bad_farms.status_code}"
+
+    farmer_token = _register_and_login(client, "farmer", "p4_farmer@farm.com")
+    farmer_headers = {"Authorization": f"Bearer {farmer_token}"}
+    f_resp = client.post("/api/farms", json={
+        "farm_name": "P4 Farmer Plot",
+        "latitude": 30.90,
+        "longitude": 75.85,
+        "area": 3.0,
+        "district": "Ludhiana",
+        "state": "Punjab",
+    }, headers=farmer_headers)
+    farm_id = f_resp.json()["id"]
+
+    for bad_radius in (0, 0.5, 101, 5000):
+        r_bad_buyers = client.get(
+            f"/api/gis/nearby-buyers?farm_id={farm_id}&radius_km={bad_radius}",
+            headers=farmer_headers,
+        )
+        assert r_bad_buyers.status_code == 422, f"Expected 422 for radius_km={bad_radius}, got {r_bad_buyers.status_code}"
+
+
+def test_p5_login_rate_limit_ignores_spoofed_xff_unless_trusted(client, monkeypatch):
+    """INT-01 / P5: Rotating X-Forwarded-For does not bypass login rate limit unless TRUST_PROXY=true."""
+    reset_rate_limiters()
+    monkeypatch.delenv("TRUST_PROXY", raising=False)
+
+    for i in range(5):
+        r = client.post(
+            "/api/auth/login",
+            json={"email": "xff_victim@farm.com", "password": "WrongPassword123!"},
+            headers={"X-Forwarded-For": f"10.0.0.{i + 1}"},
+        )
+        assert r.status_code == 401
+
+    r_blocked = client.post(
+        "/api/auth/login",
+        json={"email": "xff_victim@farm.com", "password": "WrongPassword123!"},
+        headers={"X-Forwarded-For": "10.0.0.99"},
+    )
+    assert r_blocked.status_code == 429
+
+    # When TRUST_PROXY=true, distinct X-Forwarded-For IPs have separate buckets
+    reset_rate_limiters()
+    monkeypatch.setenv("TRUST_PROXY", "true")
+    for i in range(6):
+        r = client.post(
+            "/api/auth/login",
+            json={"email": "xff_victim@farm.com", "password": "WrongPassword123!"},
+            headers={"X-Forwarded-For": f"10.0.1.{i + 1}"},
+        )
+        assert r.status_code == 401
+
+
+def test_p10_login_clear_is_per_ip_email_and_register_reset_rate_limited(client):
+    """INT-01 / P10: Successful login only clears (IP, email); reset-password & register routes are rate limited."""
+    reset_rate_limiters()
+    _register_and_login(client, "farmer", "p10_attacker@farm.com", "StrongPass2026!")
+
+    # 4 failed attempts on victim
+    for _ in range(4):
+        r = client.post("/api/auth/login", json={
+            "email": "p10_victim@farm.com",
+            "password": "WrongPassword123!",
+        })
+        assert r.status_code == 401
+
+    # Attacker succeeds on their own account from same IP -> must NOT clear victim's count
+    r_ok = client.post("/api/auth/login", json={
+        "email": "p10_attacker@farm.com",
+        "password": "StrongPass2026!",
+    })
+    assert r_ok.status_code == 200
+
+    # 5th failure on victim -> 401, 6th -> 429
+    r5 = client.post("/api/auth/login", json={
+        "email": "p10_victim@farm.com",
+        "password": "WrongPassword123!",
+    })
+    assert r5.status_code == 401
+    r6 = client.post("/api/auth/login", json={
+        "email": "p10_victim@farm.com",
+        "password": "WrongPassword123!",
+    })
+    assert r6.status_code == 429
+
+    # Reset-password rate limiting
+    reset_rate_limiters()
+    saw_429_reset = False
+    for _ in range(10):
+        r_rst = client.post("/api/auth/reset-password", json={
+            "token": "invalid.reset.token",
+            "new_password": "StrongNewPass2026!",
+        })
+        if r_rst.status_code == 429:
+            saw_429_reset = True
+            break
+    assert saw_429_reset, "Expected POST /api/auth/reset-password to enforce rate limiting (429)"
+
+    # Farmer & Buyer register rate limiting
+    for reg_path in ("/api/auth/farmer/register", "/api/auth/buyer/register"):
+        reset_rate_limiters()
+        saw_429_reg = False
+        for i in range(25):
+            r_reg = client.post(reg_path, json={
+                "name": "Rate Limit Tester",
+                "email": f"rl_{reg_path.split('/')[-2]}_{i}@test.com",
+                "password": "StrongPassword2026!",
+            })
+            if r_reg.status_code == 429:
+                saw_429_reg = True
+                break
+        assert saw_429_reg, f"Expected {reg_path} to enforce rate limiting (429)"
+
+
+def test_p7_legacy_register_and_reset_enforce_password_complexity(client, db_session):
+    """INT-01 / P7: Legacy /register and /reset-password reject weak 6-char or non-complex passwords."""
+    for weak_pw in ("Abc123", "onlyletters", "1234567890"):
+        r_reg = client.post("/api/auth/register", json={
+            "name": "Weak Pwd User",
+            "email": f"weak_{weak_pw}@farm.com",
+            "password": weak_pw,
+            "role": "farmer",
+        })
+        assert r_reg.status_code == 422, f"Legacy /register accepted weak password {weak_pw!r}: {r_reg.status_code}"
+
+    # Create a user and a valid reset token to verify schema rejects weak new_password
+    _register_and_login(client, "farmer", "p7_reset@farm.com", "ValidInitial2026!")
+    user = db_session.query(User).filter(User.email == "p7_reset@farm.com").first()
+    reset_tok = create_password_reset_token(user.email, password_hash=user.password_hash) if "password_hash" in create_password_reset_token.__code__.co_varnames else create_password_reset_token(user.email)
+
+    for weak_pw in ("Abc123", "onlyletters", "1234567890"):
+        r_rst = client.post("/api/auth/reset-password", json={
+            "token": reset_tok,
+            "new_password": weak_pw,
+        })
+        assert r_rst.status_code == 422, f"/reset-password accepted weak password {weak_pw!r}: {r_rst.status_code}"
+
+
+def test_p8_password_reset_invalidates_old_access_and_unused_reset_tokens(client, db_session):
+    """INT-01 / P8: Password reset invalidates previously issued access tokens and other unused reset tokens."""
+    old_access_token = _register_and_login(client, "farmer", "p8_user@farm.com", "InitialPass2026!")
+    assert client.get("/api/farms", headers={"Authorization": f"Bearer {old_access_token}"}).status_code == 200
+
+    user = db_session.query(User).filter(User.email == "p8_user@farm.com").first()
+    if "password_hash" in create_password_reset_token.__code__.co_varnames:
+        reset_tok_1 = create_password_reset_token(user.email, password_hash=user.password_hash)
+        reset_tok_2 = create_password_reset_token(user.email, password_hash=user.password_hash)
+    else:
+        reset_tok_1 = create_password_reset_token(user.email)
+        reset_tok_2 = create_password_reset_token(user.email)
+
+    # Reset password using reset_tok_1
+    r_reset = client.post("/api/auth/reset-password", json={
+        "token": reset_tok_1,
+        "new_password": "RotatedPass2026!",
+    })
+    assert r_reset.status_code == 200
+
+    # Old access token must now be rejected with 401
+    r_old_access = client.get("/api/farms", headers={"Authorization": f"Bearer {old_access_token}"})
+    assert r_old_access.status_code == 401, (
+        f"Old access token still worked after password reset! Got {r_old_access.status_code}"
+    )
+
+    # Other unused reset token must now be rejected with 400
+    r_other_reset = client.post("/api/auth/reset-password", json={
+        "token": reset_tok_2,
+        "new_password": "AnotherPass2026!",
+    })
+    assert r_other_reset.status_code == 400, (
+        f"Unused reset token still worked after password reset! Got {r_other_reset.status_code}"
+    )

@@ -244,3 +244,16 @@ class BuyerRegisterRequest(BaseModel):
 class RoleLoginRequest(BaseModel):
     email: EmailStr
     password: str
+
+# --- INT-01: Enforce password complexity on legacy registration & password reset ---
+class StrictUserRegister(UserRegister):
+    @field_validator("password")
+    @classmethod
+    def check_password(cls, v: str) -> str:
+        return validate_password_complexity(v)
+
+class StrictResetPasswordRequest(ResetPasswordRequest):
+    @field_validator("new_password")
+    @classmethod
+    def check_new_password(cls, v: str) -> str:
+        return validate_password_complexity(v)

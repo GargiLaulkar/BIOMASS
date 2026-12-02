@@ -37,12 +37,14 @@ async def add_security_headers(request: Request, call_next):
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["X-XSS-Protection"] = "1; mode=block"
-    response.headers["Content-Security-Policy"] = "default-src 'self'"
-    
-    app_env = os.getenv("APP_ENV", "development").lower()
+
+    app_env = os.getenv("APP_ENV", "production").strip().lower()
+    if not (app_env == "development" and request.url.path in ("/docs", "/redoc", "/openapi.json")):
+        response.headers["Content-Security-Policy"] = "default-src 'self'"
+
     if app_env != "development":
         response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
-        
+
     return response
 
 # --- SEC-09: Global Error Sanitization Handler ---

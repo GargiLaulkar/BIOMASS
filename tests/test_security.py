@@ -264,3 +264,122 @@ def test_unhandled_exception_sanitized():
         assert data == {"detail": "An internal server error occurred. Please contact support."}
         assert "traceback" not in response.text.lower()
         assert "secret credentials" not in response.text.lower()
+
+
+# ---------------------------------------------------------------------------
+# 6. INT-01 Hardening Tests (P1, P6, P9)
+# ---------------------------------------------------------------------------
+
+def test_env_example_jwt_secret_rejected():
+    """INT-01 / P1: App refuses to start with the JWT_SECRET placeholder in .env.example."""
+    env_example_path = os.path.join(_REPO_ROOT, ".env.example")
+    jwt_secret_val = None
+    with open(env_example_path, "r", encoding="utf-8") as f:
+        for line in f:
+            stripped = line.strip()
+            if stripped.startswith("JWT_SECRET="):
+                jwt_secret_val = stripped.split("=", 1)[1].strip()
+                break
+    assert jwt_secret_val, ".env.example must define JWT_SECRET"
+    returncode, _, stderr = _run_import_check(jwt_secret_val)
+    assert returncode != 0, f"Expected non-zero exit for .env.example JWT_SECRET={jwt_secret_val!r}"
+    assert "CRITICAL" in stderr
+
+
+def test_missing_app_env_treated_as_production_in_main(monkeypatch):
+    """INT-01 / P6: Missing APP_ENV is treated as production (HSTS enabled)."""
+    from fastapi.testclient import TestClient
+    from backend.app.main import app
+
+    monkeypatch.delenv("APP_ENV", raising=False)
+    with TestClient(app) as client:
+        response = client.get("/")
+        assert response.status_code == 200
+        assert "Strict-Transport-Security" in response.headers
+
+
+def test_seed_skips_accounts_when_app_env_missing(monkeypatch, capsys):
+    """INT-01 / P6: seed.py seeds crops but skips demo accounts when APP_ENV is unset."""
+    from sqlalchemy import create_engine
+    from sqlalchemy.pool import StaticPool
+    from sqlalchemy.orm import sessionmaker
+    from database.models import Base, Crop, User
+    import database.seed.seed as seed_mod
+
+    test_engine = create_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    TestSession = sessionmaker(autocommit=False, autoflush=False, bind=test_engine)
+    monkeypatch.setattr(seed_mod, "engine", test_engine)
+    monkeypatch.setattr(seed_mod, "SessionLocal", TestSession)
+    monkeypatch.delenv("APP_ENV", raising=False)
+    monkeypatch.setenv("SEED_DEV_PASSWORD", "SomeDevPass123!")
+
+    seed_mod.seed_database()
+    captured = capsys.readouterr().out
+
+    db = TestSession()
+    try:
+        assert db.query(Crop).count() >= 5
+        assert db.query(User).count() == 0
+        assert "APP_ENV" in captured
+    finally:
+        db.close()
+        Base.metadata.drop_all(bind=test_engine)
+
+
+def test_seed_skips_accounts_when_seed_password_missing(monkeypatch, capsys):
+    """INT-01 / P6: seed.py seeds crops but skips demo accounts when SEED_DEV_PASSWORD is unset."""
+    from sqlalchemy import create_engine
+    from sqlalchemy.pool import StaticPool
+    from sqlalchemy.orm import sessionmaker
+    from database.models import Base, Crop, User
+    import database.seed.seed as seed_mod
+
+    test_engine = create_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    TestSession = sessionmaker(autocommit=False, autoflush=False, bind=test_engine)
+    monkeypatch.setattr(seed_mod, "engine", test_engine)
+    monkeypatch.setattr(seed_mod, "SessionLocal", TestSession)
+    monkeypatch.setenv("APP_ENV", "development")
+    monkeypatch.delenv("SEED_DEV_PASSWORD", raising=False)
+
+    seed_mod.seed_database()
+    captured = capsys.readouterr().out
+
+    db = TestSession()
+    try:
+        assert db.query(Crop).count() >= 5
+        assert db.query(User).count() == 0
+        assert "SEED_DEV_PASSWORD" in captured
+    finally:
+        db.close()
+        Base.metadata.drop_all(bind=test_engine)
+
+
+def test_csp_omitted_on_docs_in_development_only(monkeypatch):
+    """INT-01 / P9: In development, /docs, /redoc, /openapi.json omit CSP; other routes & prod keep it."""
+    from fastapi.testclient import TestClient
+    from backend.app.main import app
+
+    monkeypatch.setenv("APP_ENV", "development")
+    with TestClient(app) as client:
+        for doc_path in ("/docs", "/redoc", "/openapi.json"):
+            resp = client.get(doc_path)
+            assert resp.status_code == 200
+            assert "Content-Security-Policy" not in resp.headers, (
+                f"Expected no CSP on {doc_path} in development mode"
+            )
+        root_resp = client.get("/")
+        assert root_resp.headers.get("Content-Security-Policy") == "default-src 'self'"
+
+    monkeypatch.setenv("APP_ENV", "production")
+    with TestClient(app) as client:
+        for doc_path in ("/docs", "/redoc", "/openapi.json"):
+            resp = client.get(doc_path)
+            assert resp.headers.get("Content-Security-Policy") == "default-src 'self'"

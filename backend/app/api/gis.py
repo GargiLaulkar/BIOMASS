@@ -8,6 +8,7 @@ from database.db import get_db
 from database.models import Farm, Buyer, User
 from backend.app.schemas.schemas import BuyerResponse, FarmResponse
 from backend.app.auth_utils import get_current_user, get_current_buyer
+from backend.app.api.buyers import serialize_buyer_for_user
 
 router = APIRouter(prefix="/api/gis", tags=["GIS"])
 
@@ -28,7 +29,7 @@ class NearbyFarmResponse(BaseModel):
 @router.get("/nearby-buyers", response_model=List[NearbyBuyerResponse])
 def get_nearby_buyers(
     farm_id: int = Query(...),
-    radius_km: float = Query(50.0), # default 50km
+    radius_km: float = Query(50.0, ge=1.0, le=100.0), # limited to 1-100km
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
@@ -56,7 +57,7 @@ def get_nearby_buyers(
     results = []
     for buyer, dist in nearby_query:
         results.append(NearbyBuyerResponse(
-            buyer=BuyerResponse.model_validate(buyer),
+            buyer=serialize_buyer_for_user(buyer, current_user),
             distance_km=round(float(dist), 2)
         ))
         
@@ -65,15 +66,10 @@ def get_nearby_buyers(
 @router.get("/nearby-farms", response_model=List[NearbyFarmResponse])
 def get_nearby_farms(
     buyer_id: Optional[int] = Query(None),
-    latitude: Optional[float] = Query(None),
-    longitude: Optional[float] = Query(None),
-    radius_km: float = Query(50.0),
+    radius_km: float = Query(50.0, ge=1.0, le=100.0),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_buyer)
 ):
-    lat = latitude
-    lon = longitude
-    
     if buyer_id is not None:
         buyer = db.query(Buyer).filter(Buyer.id == buyer_id).first()
         if not buyer:
@@ -86,20 +82,15 @@ def get_nearby_farms(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Forbidden: You can only query nearby farms from your own buyer profile"
             )
-        lat = buyer.latitude
-        lon = buyer.longitude
-    elif lat is None or lon is None:
+    else:
         buyer = db.query(Buyer).filter(Buyer.user_id == current_user.id).first()
-        if buyer:
-            lat = buyer.latitude
-            lon = buyer.longitude
-        else:
+        if not buyer:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Either buyer_id or both latitude and longitude must be provided"
+                detail="You must create a buyer profile before querying nearby farms"
             )
 
-    distance_expr = func.haversine(lat, lon, Farm.latitude, Farm.longitude)
+    distance_expr = func.haversine(buyer.latitude, buyer.longitude, Farm.latitude, Farm.longitude)
     nearby_query = db.query(Farm, distance_expr.label("distance")) \
                      .filter(distance_expr <= radius_km) \
                      .order_by("distance") \
