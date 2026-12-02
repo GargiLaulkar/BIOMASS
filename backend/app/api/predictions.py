@@ -3,7 +3,7 @@ from sqlalchemy.orm import Session
 from typing import Optional
 
 from database.db import get_db
-from database.models import BiomassPrediction, YieldPrediction, FarmCrop, Crop
+from database.models import BiomassPrediction, YieldPrediction, FarmCrop, Crop, Farm
 from backend.app.schemas.schemas import BiomassPredictionRequest, BiomassPredictionResponse, FarmPredictionDetail
 from backend.app.services.biomass import calculate_biomass_prediction
 from backend.app.auth_utils import get_current_user
@@ -12,6 +12,18 @@ router = APIRouter(prefix="/api/predictions", tags=["Predictions"])
 
 @router.post("/biomass", response_model=BiomassPredictionResponse)
 def predict_biomass(request: BiomassPredictionRequest, db: Session = Depends(get_db), current_user = Depends(get_current_user)):
+    farm = db.query(Farm).filter(Farm.id == request.farm_id).first()
+    if not farm:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Farm with id {request.farm_id} not found"
+        )
+    if farm.farmer_id != current_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Forbidden: You do not own this farm."
+        )
+
     result = calculate_biomass_prediction(
         farm_id=request.farm_id,
         crop_id=request.crop_id,
@@ -28,6 +40,18 @@ def predict_biomass(request: BiomassPredictionRequest, db: Session = Depends(get
 
 @router.get("/{farm_id}", response_model=FarmPredictionDetail)
 def get_latest_prediction(farm_id: int, db: Session = Depends(get_db), current_user = Depends(get_current_user)):
+    farm = db.query(Farm).filter(Farm.id == farm_id).first()
+    if not farm:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Farm with id {farm_id} not found"
+        )
+    if farm.farmer_id != current_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Forbidden: You do not own this farm."
+        )
+
     # Fetch latest yield and biomass predictions
     biomass = db.query(BiomassPrediction) \
                 .filter(BiomassPrediction.farm_id == farm_id) \

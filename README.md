@@ -76,12 +76,12 @@ Prerequisites: Python 3.10+ and Node.js 20+ are recommended.
    python3 database/seed/seed.py
    ```
 
-   Development logins use `password123`:
+   Development logins use `BioPlan2026!SecureDev` (configured via `SEED_DEV_PASSWORD` in `.env` when `APP_ENV=development`):
 
-   | Role | Email |
-   | --- | --- |
-   | Farmer | `farmer@bioplan.com` |
-   | Buyer | `buyer@bioplan.com` |
+   | Role | Email | Password |
+   | --- | --- | --- |
+   | Farmer | `farmer@bioplan.com` | `BioPlan2026!SecureDev` |
+   | Buyer | `buyer@bioplan.com` | `BioPlan2026!SecureDev` |
 
 4. Start the API from the repository root.
 
@@ -130,18 +130,38 @@ The availability period is the stated harvest date through 45 days later. Crop r
 
 ## API overview
 
-All routes except registration/login and crop lookup require `Authorization: Bearer <token>`.
+<!-- SEC-10: Complete API Authentication & Permissions Matrix -->
+All protected routes require an `Authorization: Bearer <access_token>` header. Access tokens are validated for cryptographic signature, expiration, and token type segregation (`type: access`). Password reset tokens are segregated (`type: password_reset`) and strictly rejected by resource routes.
 
-| Area | Main endpoints |
-| --- | --- |
-| Health | `GET /` |
-| Authentication | `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/forgot-password`, `POST /api/auth/reset-password` |
-| Crops and farms | `GET /api/crops`, `POST /api/farms`, `GET /api/farms`, `GET /api/farms/{id}` |
-| Buyer facilities and demand | `POST /api/buyers`, `GET /api/buyers/me`, `GET/PUT /api/buyers/{id}`, `POST/GET /api/demand`, `GET /api/demand/me` |
-| Predictions and recommendations | `POST /api/predictions/biomass`, `GET /api/predictions/{farm_id}`, `GET /api/matching/{farm_id}` |
-| GIS | `GET /api/gis/nearby-buyers?farm_id=&radius_km=`, `GET /api/gis/nearby-farms?buyer_id=&radius_km=` |
+| Area | Endpoint | Method | Required Role | Auth / Ownership Rules |
+| :--- | :--- | :---: | :---: | :--- |
+| **Health** | `/` | `GET` | Public | Open access; returns API status and OWASP security headers. |
+| **Crops** | `/api/crops` | `GET` | Public | Open access; returns list of supported crops and recovery coefficients. |
+| **Auth** | `/api/auth/farmer/register` | `POST` | Public | Enforces min 10-char password complexity & phone regex; registers farmer. |
+| | `/api/auth/farmer/login` | `POST` | Public | Authenticates farmer credentials; returns Bearer JWT. Rejects non-farmer roles. |
+| | `/api/auth/buyer/register` | `POST` | Public | Enforces min 10-char password complexity & phone regex; registers buyer. |
+| | `/api/auth/buyer/login` | `POST` | Public | Authenticates buyer credentials; returns Bearer JWT. Rejects non-buyer roles. |
+| | `/api/auth/register` | `POST` | Public | Legacy registration endpoint (backward-compatible). |
+| | `/api/auth/login` | `POST` | Public | Legacy login endpoint (rate limited: 5 failed attempts/min). |
+| | `/api/auth/forgot-password` | `POST` | Public | Rate limited (3 req/hr); returns uniform message without leaking token. |
+| | `/api/auth/reset-password` | `POST` | Public | Consumes single-use reset token; updates account password. |
+| **Farms** | `/api/farms` | `POST` | Farmer | Creates farm under authenticated farmer. |
+| | `/api/farms` | `GET` | Farmer | Returns all farms owned by authenticated farmer. |
+| | `/api/farms/{id}` | `GET` | Farmer | Ownership enforced: returns 403 if requester does not own the farm. |
+| **Predictions** | `/api/predictions/biomass` | `POST` | Farmer | Generates biomass prediction; requires farm ownership (403 on IDOR). |
+| | `/api/predictions/{farm_id}` | `GET` | Farmer | Returns predictions for farm; requires farm ownership (403 on IDOR). |
+| **Matching** | `/api/matching/{farm_id}` | `GET` | Farmer | Runs matching engine; requires farm ownership (403 on IDOR). |
+| **GIS** | `/api/gis/nearby-buyers` | `GET` | Farmer | Returns nearby buyers; requires farm ownership (403 on IDOR). |
+| | `/api/gis/nearby-farms` | `GET` | Buyer | Returns nearby farms; requires buyer role and buyer profile ownership. |
+| **Buyers & Demand** | `/api/buyers` | `POST` | Buyer | Creates buyer industrial facility profile. |
+| | `/api/buyers/me` | `GET` | Buyer | Returns profile of authenticated buyer. |
+| | `/api/buyers/{id}` | `GET` | Any Auth | Returns buyer profile; redacts contact info unless requester owns profile. |
+| | `/api/demand` | `POST` | Buyer | Posts new procurement demand for authenticated buyer. |
+| | `/api/demand` | `GET` | Any Auth | Lists active buyer demands. |
+| | `/api/demand/me` | `GET` | Buyer | Lists demands for authenticated buyer. |
+| | `/api/demand/buyer/{buyer_id}` | `GET` | Any Auth | Lists demands for a specific buyer. |
 
-Use the live OpenAPI interface at `/docs` for exact validation schemas and request examples.
+For detailed threat models and defensive controls, refer to [`docs/SECURITY.md`](file:///Users/pruthvi/VITP%20Acads/Sem%205/EDI/BIOMASS/docs/SECURITY.md). Use `/docs` for interactive OpenAPI exploration.
 
 ## Data and ML pipeline
 

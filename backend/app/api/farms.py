@@ -5,7 +5,7 @@ from typing import List
 from database.db import get_db
 from database.models import Farm, FarmCrop, User
 from backend.app.schemas.schemas import FarmCreate, FarmResponse
-from backend.app.auth_utils import get_current_user, get_current_farmer
+from backend.app.auth_utils import get_current_farmer
 
 router = APIRouter(prefix="/api/farms", tags=["Farms"])
 
@@ -41,24 +41,20 @@ def create_farm(farm_in: FarmCreate, current_user: User = Depends(get_current_fa
     return db_farm
 
 @router.get("", response_model=List[FarmResponse])
-def get_farmer_farms(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    # If farmer, get their own farms. If buyer, get all farms in system.
-    if current_user.role == "farmer":
-        farms = db.query(Farm).filter(Farm.farmer_id == current_user.id).all()
-    else:
-        farms = db.query(Farm).all()
-    return farms
+def get_farmer_farms(current_user: User = Depends(get_current_farmer), db: Session = Depends(get_db)):
+    # INT-01 (P3): Farmer-only, owner-only
+    return db.query(Farm).filter(Farm.farmer_id == current_user.id).all()
 
 @router.get("/{id}", response_model=FarmResponse)
-def get_farm(id: int, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def get_farm(id: int, current_user: User = Depends(get_current_farmer), db: Session = Depends(get_db)):
     farm = db.query(Farm).filter(Farm.id == id).first()
     if not farm:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Farm with id {id} not found"
         )
-    # Check authorization: farmer can only view their own farms
-    if current_user.role == "farmer" and farm.farmer_id != current_user.id:
+    # INT-01 (P3): Farmer-only, owner-only
+    if farm.farmer_id != current_user.id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Forbidden: You are not authorized to view this farm"

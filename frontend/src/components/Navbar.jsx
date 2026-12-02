@@ -1,10 +1,10 @@
 import React from 'react';
 import { useAuth } from '../context/AuthContext';
-import { Tractor, Menu, X, Bell, Globe } from 'lucide-react';
+import { Tractor, Menu, X, Bell, Globe, LogOut } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 export default function Navbar({ sidebarOpen, setSidebarOpen }) {
-  const { user, role } = useAuth();
+  const { user, role, logout } = useAuth();
   const { t, i18n } = useTranslation();
 
   const roleLabel  = role === 'farmer' ? 'Farmer Dashboard' : 'Buyer Dashboard';
@@ -86,6 +86,26 @@ export default function Navbar({ sidebarOpen, setSidebarOpen }) {
                 {role === 'farmer' ? 'Farmer' : 'Buyer'}
               </span>
             </div>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.preventDefault();
+                logout();
+              }}
+              title="Sign out"
+              style={{
+                background: 'none',
+                border: 'none',
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                padding: '0.2rem',
+                marginLeft: '0.4rem',
+                color: 'var(--text-muted)'
+              }}
+            >
+              <LogOut size={16} />
+            </button>
           </div>
         )}
       </div>

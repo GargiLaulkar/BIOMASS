@@ -60,6 +60,7 @@ export function AuthProvider({ children }) {
     setUser(null);
     localStorage.removeItem('bioplan_user');
     localStorage.removeItem('bioplan_token');
+    window.location.href = '/';
   };
 
   return (

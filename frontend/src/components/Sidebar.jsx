@@ -117,7 +117,15 @@ export default function Sidebar({ activeSection, setActiveSection, sidebarOpen, 
               <span className="sidebar-user-role">{isFarmer ? t('farmerAccount', 'Farmer account') : t('buyerAccount', 'Buyer account')}</span>
             </div>
           </div>
-          <button className="sidebar-logout" onClick={logout} title="Sign out">
+          <button
+            type="button"
+            className="sidebar-logout"
+            onClick={(e) => {
+              e.preventDefault();
+              logout();
+            }}
+            title="Sign out"
+          >
             <LogOut size={16} />
           </button>
         </div>

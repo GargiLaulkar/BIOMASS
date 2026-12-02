@@ -10,6 +10,23 @@ from backend.app.auth_utils import get_current_user, get_current_buyer
 
 router = APIRouter(tags=["Buyers & Demands"])
 
+REDACTED_CONTACT_INFO = "[Contact details available upon confirmed match]"
+
+def serialize_buyer_for_user(buyer: Buyer, current_user: User) -> BuyerResponse:
+    """Return BuyerResponse, redacting contact_information for non-owners."""
+    resp = BuyerResponse.model_validate(buyer)
+    if buyer.user_id != current_user.id:
+        resp = resp.model_copy(update={"contact_information": REDACTED_CONTACT_INFO})
+    return resp
+
+def serialize_demand_for_user(demand: BuyerDemand, current_user: User) -> BuyerDemandResponse:
+    """Return BuyerDemandResponse with nested buyer contact_information redacted for non-owners."""
+    resp = BuyerDemandResponse.model_validate(demand)
+    if demand.buyer is not None and demand.buyer.user_id != current_user.id and resp.buyer is not None:
+        redacted_buyer = resp.buyer.model_copy(update={"contact_information": REDACTED_CONTACT_INFO})
+        resp = resp.model_copy(update={"buyer": redacted_buyer})
+    return resp
+
 # --- Buyer Profile Endpoints ---
 
 @router.post("/api/buyers", response_model=BuyerResponse, status_code=status.HTTP_201_CREATED)
@@ -45,14 +62,16 @@ def get_my_buyer_profile(current_user: User = Depends(get_current_buyer), db: Se
     return buyer
 
 @router.get("/api/buyers/{id}", response_model=BuyerResponse)
-def get_buyer_profile(id: int, db: Session = Depends(get_db)):
+def get_buyer_profile(id: int, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     buyer = db.query(Buyer).filter(Buyer.id == id).first()
     if not buyer:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Buyer profile with id {id} not found"
         )
-    return buyer
+    
+    # SEC-04: Redact contact_information for anyone except the owner
+    return serialize_buyer_for_user(buyer, current_user)
 
 @router.put("/api/buyers/{id}", response_model=BuyerResponse)
 def update_buyer_profile(id: int, buyer_in: BuyerCreate, current_user: User = Depends(get_current_buyer), db: Session = Depends(get_db)):
@@ -110,6 +129,7 @@ def get_demands(
     min_qty: Optional[float] = Query(None),
     start: Optional[date] = Query(None),
     end: Optional[date] = Query(None),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
     query = db.query(BuyerDemand)
@@ -123,7 +143,7 @@ def get_demands(
     if end:
         query = query.filter(BuyerDemand.procurement_start <= end)
         
-    return query.all()
+    return [serialize_demand_for_user(d, current_user) for d in query.all()]
 
 @router.get("/api/demand/me", response_model=List[BuyerDemandResponse])
 def get_my_demands(current_user: User = Depends(get_current_buyer), db: Session = Depends(get_db)):
@@ -134,6 +154,10 @@ def get_my_demands(current_user: User = Depends(get_current_buyer), db: Session 
     return demands
 
 @router.get("/api/demand/buyer/{buyer_id}", response_model=List[BuyerDemandResponse])
-def get_buyer_demands(buyer_id: int, db: Session = Depends(get_db)):
+def get_buyer_demands(
+    buyer_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
     demands = db.query(BuyerDemand).filter(BuyerDemand.buyer_id == buyer_id).all()
-    return demands
+    return [serialize_demand_for_user(d, current_user) for d in demands]
