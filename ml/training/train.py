@@ -19,7 +19,10 @@ from sklearn.compose import ColumnTransformer
 from sklearn.pipeline import Pipeline
 from sklearn.linear_model import LinearRegression
 from sklearn.ensemble import RandomForestRegressor
-from xgboost import XGBRegressor
+try:
+    from xgboost import XGBRegressor
+except Exception:
+    XGBRegressor = None
 from sklearn.metrics import mean_absolute_error, root_mean_squared_error, r2_score
 import joblib
 
@@ -208,11 +211,12 @@ def main(processed_path: str = None):
             ("preprocessor", preprocessor),
             ("model", RandomForestRegressor(n_estimators=100, random_state=42))
         ]),
-        "XGBoost": Pipeline(steps=[
+    }
+    if XGBRegressor is not None:
+        models["XGBoost"] = Pipeline(steps=[
             ("preprocessor", preprocessor),
             ("model", XGBRegressor(n_estimators=100, random_state=42, verbosity=0))
-        ]),
-    }
+        ])
 
     comparison_results = []
     best_r2 = -float("inf")

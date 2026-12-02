@@ -45,12 +45,24 @@ def get_my_buyer_profile(current_user: User = Depends(get_current_buyer), db: Se
     return buyer
 
 @router.get("/api/buyers/{id}", response_model=BuyerResponse)
-def get_buyer_profile(id: int, db: Session = Depends(get_db)):
+def get_buyer_profile(id: int, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     buyer = db.query(Buyer).filter(Buyer.id == id).first()
     if not buyer:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Buyer profile with id {id} not found"
+        )
+    
+    # SEC-04: Redact contact_information for anyone except the owner
+    if current_user.id != buyer.user_id:
+        return BuyerResponse(
+            id=buyer.id,
+            user_id=buyer.user_id,
+            company_name=buyer.company_name,
+            latitude=buyer.latitude,
+            longitude=buyer.longitude,
+            contact_information="[Contact details available upon confirmed match]",
+            created_at=buyer.created_at
         )
     return buyer
 
@@ -110,6 +122,7 @@ def get_demands(
     min_qty: Optional[float] = Query(None),
     start: Optional[date] = Query(None),
     end: Optional[date] = Query(None),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
     query = db.query(BuyerDemand)
@@ -134,6 +147,10 @@ def get_my_demands(current_user: User = Depends(get_current_buyer), db: Session 
     return demands
 
 @router.get("/api/demand/buyer/{buyer_id}", response_model=List[BuyerDemandResponse])
-def get_buyer_demands(buyer_id: int, db: Session = Depends(get_db)):
+def get_buyer_demands(
+    buyer_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
     demands = db.query(BuyerDemand).filter(BuyerDemand.buyer_id == buyer_id).all()
     return demands
