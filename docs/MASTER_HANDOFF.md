@@ -388,7 +388,7 @@ K. REPORT BACK: per Section 10.1.
 
 ## 11. UI specification — approved government-portal style
 
-**Approved sample:** Claude canvas "BioPlan AI — Government-Style UI Sample" (3 screens: portal home/login, farmer dashboard, GIS map search): https://claude.ai/artifact/Jz4nvf3p1auRw8H5Veqw3C — Member 4 should open it and follow it as the visual reference. (If the link is unavailable, ask Member 1 to re-share it.)
+**Approved sample:** Claude canvas "BioPlan AI — Government-Style UI Sample" (3 screens: portal home/login, farmer dashboard, GIS map search): https://claude.ai/artifact/Jz4nvf3p1auRw8H5Veqw3C — Member 3 should open it and follow it as the visual reference. (If the link is unavailable, ask Member 1 to re-share it.)
 
 **Principles:** plain, dense, readable; tables and forms over cards; no gradients, glass, shadows, hover-lift, emoji, particle effects; every number labelled with its basis.
 
