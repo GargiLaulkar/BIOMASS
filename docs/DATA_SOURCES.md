@@ -39,8 +39,8 @@ This document details the external datasets researched, verified, and acquired f
 - **Limitations & Missingness**: Contains ~3,730 records with missing `Production` values where crop was planted but production was unrecorded or experienced total crop failure. Requires missingness filtering and outlier cleaning.
 
 ### Access Method Used in this Repository
-- **Raw File Location**: [`ml/data/raw/crop_yield_des/crop_production.csv`](file:///c:/BIOMASS/ml/data/raw/crop_yield_des/crop_production.csv)
-- **Manifest**: [`ml/data/raw/crop_yield_des/manifest.json`](file:///c:/BIOMASS/ml/data/raw/crop_yield_des/manifest.json)
+- **Raw File Location**: [`ml/data/raw/crop_yield_des/crop_production.csv`](../ml/data/raw/crop_yield_des/crop_production.csv)
+- **Manifest**: [`ml/data/raw/crop_yield_des/manifest.json`](../ml/data/raw/crop_yield_des/manifest.json)
 - **Date Accessed / Downloaded**: September 16, 2026
 
 ---
@@ -90,9 +90,9 @@ This document details the external datasets researched, verified, and acquired f
 
 ### Access Method Used in this Repository
 - **Raw File Locations**:
-  - [`ml/data/raw/imd_weather/rainfall_in_india_1901_2015.csv`](file:///c:/BIOMASS/ml/data/raw/imd_weather/rainfall_in_india_1901_2015.csv)
-  - [`ml/data/raw/imd_weather/district_wise_rainfall_normal.csv`](file:///c:/BIOMASS/ml/data/raw/imd_weather/district_wise_rainfall_normal.csv)
-- **Manifest**: [`ml/data/raw/imd_weather/manifest.json`](file:///c:/BIOMASS/ml/data/raw/imd_weather/manifest.json)
+  - [`ml/data/raw/imd_weather/rainfall_in_india_1901_2015.csv`](../ml/data/raw/imd_weather/rainfall_in_india_1901_2015.csv)
+  - [`ml/data/raw/imd_weather/district_wise_rainfall_normal.csv`](../ml/data/raw/imd_weather/district_wise_rainfall_normal.csv)
+- **Manifest**: [`ml/data/raw/imd_weather/manifest.json`](../ml/data/raw/imd_weather/manifest.json)
 - **Date Accessed / Downloaded**: September 16, 2026
 
 ---
@@ -101,7 +101,7 @@ This document details the external datasets researched, verified, and acquired f
 
 ### Source & Organization
 - **Name**: Punjab & Haryana State-District Administrative Master & Target Crop Coefficient Reference
-- **Location**: [`ml/data/external/state_district_reference.json`](file:///c:/BIOMASS/ml/data/external/state_district_reference.json)
+- **Location**: [`ml/data/external/state_district_reference.json`](../ml/data/external/state_district_reference.json)
 - **Purpose**: Provides official standardized spellings and administrative district name mapping for reconciling spelling discrepancies between DES agricultural data (`LUDHIANA`, `FIROZEPUR`) and IMD climate tables (`Ludhiana`, `Ferozepur`).
 - **Variables**: State codes, list of districts, target crop alias mappings, official residue ratios, and recovery factors.
 

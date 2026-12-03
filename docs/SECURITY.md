@@ -1,8 +1,8 @@
 # BioPlan AI Security Architecture & Threat Model
 
-**Author:** Member 2 (Backend Security, Authentication & Authorization Specialist)  
-**Status:** Implemented & Verified (Commit Phases 1–6)  
-**Standard:** OWASP Top 10 API Security Risks (2023) Compliant  
+**Author:** Member 2 (Backend Security, Authentication & Authorization — Sprint 2 completed, hardened in `INT-01`)  
+**Status:** Implemented & Verified (`SEC-00`–`SEC-07`, `SEC-09`, `SEC-10`, `SEC-12`, and `P1`–`P10` merged; `SEC-08` deferred)  
+**Standard:** OWASP Top 10 API Security Risks (2023) Alignment (prototype scope)  
 
 ---
 
@@ -44,45 +44,48 @@ This document articulates the platform's threat model, role-based access control
 
 ## 3. Role-Based Access Control (RBAC) Matrix
 
-| Endpoint | Method | Public | Farmer | Buyer | System / Internal |
-| :--- | :--- | :---: | :---: | :---: | :---: |
-| `/` | `GET` | ✅ | ✅ | ✅ | ✅ |
-| `/api/crops` | `GET` | ✅ | ✅ | ✅ | ✅ |
-| `/api/auth/register` (legacy) | `POST` | ✅ | ✅ | ✅ | ✅ |
-| `/api/auth/login` (legacy) | `POST` | ✅ | ✅ | ✅ | ✅ |
-| `/api/auth/farmer/register` | `POST` | ✅ | — | — | — |
-| `/api/auth/farmer/login` | `POST` | ✅ | ✅ | ❌ (401) | — |
-| `/api/auth/buyer/register` | `POST` | ✅ | — | — | — |
-| `/api/auth/buyer/login` | `POST` | ✅ | ❌ (401) | ✅ | — |
-| `/api/auth/forgot-password` | `POST` | ✅ | ✅ | ✅ | ✅ |
-| `/api/auth/reset-password` | `POST` | ✅ | ✅ | ✅ | ✅ |
-| `/api/farms` | `POST` / `GET` | ❌ (401) | ✅ (own farms) | ❌ (403) | ✅ |
-| `/api/farms/{id}` | `GET` | ❌ (401) | ✅ (own farm) | ❌ (403) | ✅ |
-| `/api/predictions/biomass` | `POST` | ❌ (401) | ✅ (own farm) | ❌ (403) | ✅ |
-| `/api/predictions/{farm_id}` | `GET` | ❌ (401) | ✅ (own farm) | ❌ (403) | ✅ |
-| `/api/matching/{farm_id}` | `GET` | ❌ (401) | ✅ (own farm) | ❌ (403) | ✅ |
-| `/api/gis/nearby-buyers` | `GET` | ❌ (401) | ✅ (own farm) | ❌ (403) | ✅ |
-| `/api/gis/nearby-farms` | `GET` | ❌ (401) | ❌ (403) | ✅ (own profile) | ✅ |
-| `/api/buyers` | `POST` | ❌ (401) | ❌ (403) | ✅ | ✅ |
-| `/api/buyers/me` | `GET` | ❌ (401) | ❌ (403) | ✅ | ✅ |
-| `/api/buyers/{id}` | `GET` | ❌ (401) | ✅ (Redacted) | ✅ (Redacted / Full) | ✅ |
-| `/api/demand` | `POST` | ❌ (401) | ❌ (403) | ✅ | ✅ |
-| `/api/demand` | `GET` | ❌ (401) | ✅ | ✅ | ✅ |
-| `/api/demand/me` | `GET` | ❌ (401) | ❌ (403) | ✅ | ✅ |
-| `/api/demand/buyer/{buyer_id}`| `GET` | ❌ (401) | ✅ | ✅ | ✅ |
+| Endpoint | Method | Public | Farmer | Buyer | Notes |
+| :--- | :--- | :---: | :---: | :---: | :--- |
+| `/` | `GET` | ✅ | ✅ | ✅ | Health / status |
+| `/api/crops` | `GET` | ✅ | ✅ | ✅ | Reference crop catalogue |
+| `/api/auth/register` (legacy) | `POST` | ✅ | ✅ | ✅ | Rate limited (15/min/IP); `StrictUserRegister` password complexity |
+| `/api/auth/login` (legacy) | `POST` | ✅ | ✅ | ✅ | Rate limited (5 failed/min per IP+email) |
+| `/api/auth/farmer/register` | `POST` | ✅ | — | — | Role fixed to `farmer`; rate limited (15/min/IP) |
+| `/api/auth/farmer/login` | `POST` | ✅ | ✅ | ❌ (401) | Role check + rate limited (5 failed/min per IP+email) |
+| `/api/auth/buyer/register` | `POST` | ✅ | — | — | Role fixed to `buyer`; rate limited (15/min/IP) |
+| `/api/auth/buyer/login` | `POST` | ✅ | ❌ (401) | ✅ | Role check + rate limited (5 failed/min per IP+email) |
+| `/api/auth/forgot-password` | `POST` | ✅ | ✅ | ✅ | Rate limited (3/hr/IP); uniform 200 response |
+| `/api/auth/reset-password` | `POST` | ✅ | ✅ | ✅ | Rate limited (5/15min/IP); `StrictResetPasswordRequest` |
+| `/api/farms` | `POST` / `GET` | ❌ (401) | ✅ (own farms) | ❌ (403) | Enforced via `get_current_farmer` |
+| `/api/farms/{id}` | `GET` / `DELETE` | ❌ (401) | ✅ (own farm) | ❌ (403) | Enforced via `get_current_farmer` + ownership check (`403` / `404`) |
+| `/api/predictions/biomass` | `POST` | ❌ (401) | ✅ (own farm) | ❌ (403)* | `get_current_user` + `farm.farmer_id == current_user.id` (`403` / `404`) |
+| `/api/predictions/{farm_id}` | `GET` | ❌ (401) | ✅ (own farm) | ❌ (403)* | `get_current_user` + `farm.farmer_id == current_user.id` (`403` / `404`) |
+| `/api/matching/{farm_id}` | `GET` | ❌ (401) | ✅ (own farm) | ❌ (403)* | `get_current_user` + `farm.farmer_id == current_user.id` (`403` / `404`); unredacted buyer contact for matched farm owner (Decision D-02) |
+| `/api/gis/nearby-buyers` | `GET` | ❌ (401) | ✅ (own farm) | ❌ (403)* | `get_current_user` + `farm.farmer_id == current_user.id` (`403` / `404`); buyer contact redacted for non-owners |
+| `/api/gis/nearby-farms` | `GET` | ❌ (401) | ❌ (403) | ✅ (own profile) | Enforced via `get_current_buyer` + own buyer profile (`C-04` reduced farm payload planned) |
+| `/api/buyers` | `POST` | ❌ (401) | ❌ (403) | ✅ | Enforced via `get_current_buyer` |
+| `/api/buyers/me` | `GET` | ❌ (401) | ❌ (403) | ✅ | Enforced via `get_current_buyer` |
+| `/api/buyers/{id}` | `GET` | ❌ (401) | ✅ (Redacted) | ✅ (Redacted / Full) | `get_current_user`; redacts `contact_information` for non-owners |
+| `/api/buyers/{id}` | `PUT` | ❌ (401) | ❌ (403) | ✅ (own profile) | `get_current_buyer` + `buyer.user_id == current_user.id` (`403` / `404`) |
+| `/api/demand` | `POST` | ❌ (401) | ❌ (403) | ✅ | Enforced via `get_current_buyer` |
+| `/api/demand` | `GET` | ❌ (401) | ✅ (Redacted) | ✅ (Redacted / Full) | `get_current_user`; redacts nested buyer `contact_information` for non-owners |
+| `/api/demand/me` | `GET` | ❌ (401) | ❌ (403) | ✅ | Enforced via `get_current_buyer` |
+| `/api/demand/buyer/{buyer_id}`| `GET` | ❌ (401) | ✅ (Redacted) | ✅ (Redacted / Full) | `get_current_user`; redacts nested buyer `contact_information` for non-owners |
 
-> **Note on Buyer Contact Redaction:** Any non-owner user (whether farmer or rival buyer) querying `GET /api/buyers/{id}` receives `contact_information: "[Redacted — Viewable only by profile owner]"`.
+*\*Note on farm-scoped routes (`/api/predictions/*`, `/api/matching/*`, `/api/gis/nearby-buyers`):* these routes depend on `get_current_user` (not `get_current_farmer`) and check `farm.farmer_id != current_user.id` (`403`), returning `404` if `farm_id` does not exist. Because only farmers can create farms (`POST /api/farms` requires `get_current_farmer`), buyers cannot own a farm and receive `403` for any existing farm ID (or `404` for a non-existent ID).
+
+> **Note on Buyer Contact Redaction:** Any non-owner user (whether farmer or rival buyer) querying `GET /api/buyers/{id}`, `GET /api/demand`, `GET /api/demand/buyer/{buyer_id}`, or `GET /api/gis/nearby-buyers` receives `contact_information: "[Contact details available upon confirmed match]"` (`REDACTED_CONTACT_INFO` in `backend/app/api/buyers.py`). On `GET /api/matching/{farm_id}`, matched buyer contact details remain visible to the farm owner per Decision D-02.
 
 ---
 
 ## 4. Implemented Security Controls
 
 ### 4.1 SEC-01: Cryptographic JWT Hardening & Token Type Isolation
-- **Startup Secret Validation:** On import of `auth_utils.py`, the system verifies `JWT_SECRET`. If the key is missing, shorter than 32 characters, or matches the legacy default (`supersecretjwtsecretkey...`), a `RuntimeError` is raised immediately, halting startup.
-- **Token Type Isolation:** Tokens explicitly carry a `"type"` claim:
-  - Access tokens: `{"type": "access", "sub": ..., "role": ..., "user_id": ...}`
-  - Reset tokens: `{"type": "password_reset", "sub": ..., "jti": ...}`
-- **Verification Guard:** `get_current_user` verifies `payload.get("type") == "access"`. Presenting a password reset token to an authenticated API route triggers an immediate `HTTP 401 Unauthorized`.
+- **Startup Secret Validation:** On import of `auth_utils.py`, the system verifies `JWT_SECRET`. If the key is missing, shorter than 32 characters, or matches a known insecure default or `REPLACE_WITH_*` placeholder, a `RuntimeError` is raised immediately, halting startup.
+- **Token Type Isolation:** Tokens explicitly carry a `"type"` claim and a password-hash HMAC fingerprint (`"pw_fp"`):
+  - Access tokens: `{"type": "access", "sub": ..., "role": ..., "user_id": ..., "pw_fp": ...}`
+  - Reset tokens: `{"type": "password_reset", "sub": ..., "jti": ..., "pw_fp": ...}`
+- **Verification Guard:** `get_current_user` verifies `payload.get("type") == "access"` and matches `pw_fp` against the user's current `password_hash`. Presenting a password reset token (or an access token issued prior to a password reset) to an authenticated API route triggers an immediate `HTTP 401 Unauthorized`.
 
 ### 4.2 SEC-02: Secure Password Reset & User Enumeration Protection
 - **No Token Leaks:** `POST /api/auth/forgot-password` unconditionally returns a static 200 OK response:
@@ -90,45 +93,44 @@ This document articulates the platform's threat model, role-based access control
   {"message": "If your email is registered in our system, password reset instructions have been generated."}
   ```
   The reset token is **never** included in HTTP response payloads.
-- **Local Developer Visibility:** When `APP_ENV=development`, reset tokens are emitted to secure server stdout/logs only, allowing frontend and test verification without outbound SMTP services.
-- **Single-Use Replay Protection:** Tokens embed a unique cryptographic `jti` (JWT ID). Once consumed via `POST /api/auth/reset-password`, the token is invalidated in `_used_reset_token_jtis` and cannot be replayed.
+- **Local Developer Visibility:** When `APP_ENV=development`, reset tokens are emitted to server stdout/logs only, allowing frontend and test verification without outbound SMTP services.
+- **Single-Use & Password-Change Replay Protection:** Tokens embed a unique cryptographic `jti` (JWT ID) and `pw_fp`. Once consumed via `POST /api/auth/reset-password`, the token is invalidated in `_used_reset_token_jtis`, and updating `password_hash` automatically invalidates all prior access tokens and unused reset tokens via `pw_fp` mismatch.
 
 ### 4.3 SEC-03 & SEC-04: IDOR Mitigation & Resource Ownership Checks
-- **Farm Resource Verification:** In `predictions.py`, `matching.py`, and `gis.py`, all endpoints taking a `farm_id` execute a database ownership check:
-  ```python
-  if farm.farmer_id != current_user.id:
-      raise HTTPException(status_code=403, detail="Forbidden: You do not own this farm.")
-  ```
-- **Buyer GIS Boundary:** In `gis.py`, `GET /api/gis/nearby-farms` requires `get_current_buyer` and validates that `buyer.user_id == current_user.id`. Farmers cannot execute bulk farm harvesting.
+- **Farm Resource Verification:** In `farms.py` (`get_current_farmer` + ownership check), `predictions.py`, `matching.py`, and `gis.py` (`nearby-buyers`), endpoints taking a farm ID verify `farm.farmer_id == current_user.id` and return `403` on mismatch.
+- **Buyer GIS Boundary:** In `gis.py`, `GET /api/gis/nearby-farms` requires `get_current_buyer`, binds strictly to the authenticated buyer's own profile (`buyer.user_id == current_user.id`, ignoring arbitrary lat/lon parameters), and clamps `radius_km` to `1.0`–`100.0` on both GIS routes.
 
 ### 4.4 SEC-05 & SEC-06: Role Separation & Strict Input Validation
 - **Dedicated Role Endpoints:**
   - `POST /api/auth/farmer/register` & `POST /api/auth/farmer/login`
   - `POST /api/auth/buyer/register` & `POST /api/auth/buyer/login`
-  - Cross-role logins return `HTTP 401 Unauthorized` ("Incorrect email, password, or account role").
-- **Password Complexity Policy:** Enforced via Pydantic validators on all role registration models:
+  - Cross-role logins return `HTTP 401 Unauthorized` (`"Incorrect email, password, or account role"`).
+- **Password Complexity Policy:** Enforced via `validate_password_complexity` on `FarmerRegisterRequest`, `BuyerRegisterRequest`, `StrictUserRegister` (legacy `/api/auth/register`), and `StrictResetPasswordRequest` (`/api/auth/reset-password`):
   - Minimum length: 10 characters
-  - Maximum size: 72 bytes (preventing bcrypt truncation attacks)
-  - Character composition: Must contain at least one letter and at least one numeric digit.
-- **Phone Validation:** Validated via regex `^[6-9]\d{9}$` (Indian 10-digit mobile phone standard).
+  - Maximum size: 72 bytes (preventing bcrypt truncation)
+  - Character composition: Must contain at least one ASCII letter and at least one numeric digit.
+- **Phone Validation:** Validated via regex `^[6-9]\d{9}$` on `FarmerRegisterRequest` and `BuyerRegisterRequest` (accepted on input, not currently persisted in `User`).
 
 ### 4.5 SEC-07: In-Memory Rate Limiting
-- **Failed Login Protection:** Sliding window tracking maximum 5 failed attempts per minute per IP address. Exceeding the threshold returns `HTTP 429 Too Many Requests` with header `Retry-After: 60`.
-- **Forgot Password Protection:** Maximum 3 password reset requests per hour per client IP. Exceeding returns `HTTP 429` with `Retry-After: 60`.
+- **Proxy Handling:** `X-Forwarded-For` is ignored unless `TRUST_PROXY=true`.
+- **Failed Login Protection:** Sliding window tracking maximum 5 failed attempts per 60 seconds per `(client_ip, email)` pair (cleared on successful login for that pair only). Exceeding the threshold returns `HTTP 429 Too Many Requests` with `Retry-After: 60` and `"Too many attempts. Please try again later."`.
+- **Forgot Password Protection:** Maximum 3 requests per hour (3600s) per IP (`HTTP 429`, `Retry-After: 60`).
+- **Reset Password Protection:** Maximum 5 attempts per 15 minutes (900s) per IP (`HTTP 429`, `Retry-After: 60`).
+- **Registration Protection:** Maximum 15 attempts per 60 seconds per IP across `/api/auth/register`, `/api/auth/farmer/register`, and `/api/auth/buyer/register` (`HTTP 429`, `Retry-After: 60`).
 
 ### 4.6 SEC-09: OWASP Security Headers & Error Sanitization
 - **Defensive Headers Middleware:**
   - `X-Content-Type-Options: nosniff` (prevents MIME type sniffing)
   - `X-Frame-Options: DENY` (clickjacking protection)
   - `X-XSS-Protection: 1; mode=block` (legacy XSS filter)
-  - `Content-Security-Policy: default-src 'self'` (restricts script/content origins)
-  - `Strict-Transport-Security: max-age=31536000; includeSubDomains` (enforced when `APP_ENV != "development"`)
-- **Unhandled 500 Sanitization:** Global exception handler catches all unexpected server exceptions and returns generic JSON `{"detail": "An internal server error occurred. Please contact support."}`, logging full stack traces internally to prevent credentials or SQL leakages.
+  - `Content-Security-Policy: default-src 'self'` (omitted on `/docs`, `/redoc`, and `/openapi.json` only when `APP_ENV=development`; enforced everywhere else and in production)
+  - `Strict-Transport-Security: max-age=31536000; includeSubDomains` (enforced when `APP_ENV != "development"`; missing `APP_ENV` defaults to production)
+- **Unhandled 500 Sanitization:** Global exception handler catches all unexpected server exceptions and returns generic JSON `{"detail": "An internal server error occurred. Please contact support."}`, logging full stack traces internally.
 
 ### 4.7 SEC-12: Sanitized Dev Seed
-- **Zero Plaintext Credentials:** Removed all instances of `password123`.
-- **Environment Gating:** Demo users are only seeded if `APP_ENV == "development"`. In production, seeding accounts is refused and logged.
-- **Configurable Seed Secret:** Passwords default to `os.getenv("SEED_DEV_PASSWORD", "BioPlan2026!SecureDev")`.
+- **Zero Hardcoded Passwords:** Legacy hardcoded demo passwords were removed from `database/seed/seed.py`.
+- **Environment Gating:** Demo users are only seeded if `APP_ENV == "development"` **and** `SEED_DEV_PASSWORD` is explicitly set in the shell environment (`seed.py` does not call `load_dotenv()`). Otherwise, `seed.py` seeds only crops and logs warnings while skipping demo accounts.
+- **No Fallback Seed Password:** `SEED_DEV_PASSWORD` has no default value in `seed.py` (`os.getenv("SEED_DEV_PASSWORD")`).
 
 ---
 
