@@ -83,7 +83,7 @@ export default function PredictionSummary({ prediction, farm }) {
                   <th scope="row">{t('farmer.prediction.residueRatio')}</th>
                   <td>{fixed2(residueRatio)}</td>
                   <td>{t('farmer.prediction.residueRatioUnit')}</td>
-                  <td>{t('farmer.prediction.assumptionBasis')}</td>
+                  <td>{t('farmer.prediction.scientificBasis')}</td>
                 </tr>
               )}
               {fixed2(recoveryFactor) !== null && (
@@ -91,7 +91,7 @@ export default function PredictionSummary({ prediction, farm }) {
                   <th scope="row">{t('farmer.prediction.recoveryFactor')}</th>
                   <td>{fixed2(recoveryFactor)}</td>
                   <td>{t('farmer.prediction.recoveryFactorUnit')}</td>
-                  <td>{t('farmer.prediction.assumptionBasis')}</td>
+                  <td>{t('farmer.prediction.scientificBasis')}</td>
                 </tr>
               )}
               {fixed2(biomassQuantity) !== null && (
@@ -167,50 +167,6 @@ export default function PredictionSummary({ prediction, farm }) {
         )}
       </section>
 
-      <section className="fe05-panel fe05-basis" aria-labelledby="fe05-basis-heading">
-        <h3 id="fe05-basis-heading">{t('farmer.prediction.assumptionsHeading')}</h3>
-        <div className="table-wrap">
-          <table className="fe05-table">
-            <thead>
-              <tr>
-                <th scope="col">{t('farmer.prediction.assumptionParameter')}</th>
-                <th scope="col">{t('farmer.prediction.value')}</th>
-                <th scope="col">{t('farmer.prediction.unit')}</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <th scope="row">{t('farmer.prediction.residueRatio')}</th>
-                <td>{fixed2(residueRatio) ?? '-'}</td>
-                <td>{t('farmer.prediction.residueRatioUnit')}</td>
-              </tr>
-              <tr>
-                <th scope="row">{t('farmer.prediction.recoveryFactor')}</th>
-                <td>{fixed2(recoveryFactor) ?? '-'}</td>
-                <td>{t('farmer.prediction.recoveryFactorUnit')}</td>
-              </tr>
-              <tr>
-                <th scope="row">{t('farmer.prediction.availabilityWindowLabel')}</th>
-                <td>45</td>
-                <td>{t('farmer.prediction.daysUnit')}</td>
-              </tr>
-              <tr>
-                <th scope="row">{t('farmer.prediction.freightAssumptionLabel')}</th>
-                <td>5.00</td>
-                <td>{t('farmer.prediction.freightUnit')}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <ol>
-          <li>{t('farmer.prediction.basisYield')}</li>
-          <li>{t('farmer.prediction.basisWeather')}</li>
-          <li>{t('farmer.prediction.basisFormula')}</li>
-          <li>{t('farmer.prediction.basisRecentError')}</li>
-          <li>{t('farmer.prediction.basisRange')}</li>
-          <li>{t('farmer.prediction.basisDataEnd')}</li>
-        </ol>
-      </section>
     </div>
   );
 }

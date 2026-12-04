@@ -195,6 +195,13 @@ class ApiService {
     });
   }
 
+  async updateFarmLocation(id, locationData) {
+    return this.request(`/api/farms/${id}/location`, {
+      method: 'PATCH',
+      body: JSON.stringify(locationData)
+    });
+  }
+
   async deleteFarm(id) {
     // DELETE returns 204 No Content — fetch still resolves, no JSON body expected.
     const token = this.getToken();
