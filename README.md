@@ -4,19 +4,20 @@
 
 BioPlan AI is a full-stack platform designed to connect farmers generating agricultural residue with industrial buyers. It combines an ML-based crop yield prediction model with deterministic biomass, transport-cost, indicative pricing, and geospatial buyer-matching formulas to help farmers evaluate residue supply options and buyers locate nearby agricultural feedstock.
 
-The application combines a React dashboard, a FastAPI backend, Leaflet GIS proximity search (Haversine distance), and an XGBoost yield-regression pipeline trained on historical Indian agricultural and meteorological normal data.
+The application combines a React dashboard, a FastAPI backend, Leaflet GIS proximity search (Haversine distance), a per-crop `scikit-learn` Random Forest yield-regression pipeline (`PerCropRandomForestRegressor`) trained on historical Indian agricultural and meteorological normal data, live Open-Meteo weather lookup, and an optional server-side Gemini agricultural assistant.
 
 > **Note:** This repository is a prototype and decision-support tool, not a production procurement, pricing, or agronomic advisory system. See [Known limitations](#known-limitations) before relying on its estimates.
 
 ## What it does
 
-- Supports separate **farmer** and **buyer** accounts using JWT authentication.
-- Lets farmers create farms with coordinates, crop, area, season, and expected harvest date.
-- Predicts crop yield and derives recoverable biomass, availability dates, and a stored prediction record.
-- Shows farms and facilities on Leaflet maps and finds nearby counterparties with a Haversine-distance query.
-- Lets buyers maintain a facility profile and publish biomass quantity, date-window, and offered-price demands.
-- Ranks matching buyers by distance, demand coverage, offer price, and transport cost, while saving explainable match records.
-- Includes reproducible data-cleaning, feature-engineering, model-training, and automated-test code.
+- Supports separate **farmer** and **buyer** portals and endpoints using JWT authentication with token-type segregation (`access` vs. `password_reset`) and password-hash fingerprint invalidation.
+- Lets farmers create farms with live browser geolocation or manual coordinates, crop, area, season, and expected harvest date, and update farm coordinates via `PATCH /api/farms/{id}/location`.
+- Fetches live Open-Meteo weather (`temperature_2m`, `precipitation`) for farm coordinates with explicit fallback to IMD district normals and safe defaults, predicts crop yield, and derives recoverable biomass with scientific residue/recovery factors and 80% uncertainty intervals.
+- Shows farms and facilities on Leaflet maps and finds nearby counterparties with a Haversine-distance query (`1–100 km`).
+- Lets buyers maintain a facility profile, publish biomass quantity/date-window/offered-price demands, manage incoming farmer applications, and confirm procurement pickup slots.
+- Ranks matching buyers by distance, demand coverage, offer price, and transport cost, while allowing farmers to browse open procurement demands and apply or book pickup slots.
+- Provides an authenticated server-side Gemini chat assistant (`POST /api/chat`) for general agricultural and platform guidance.
+- Includes reproducible data-cleaning, feature-engineering, model-training, temporal evaluation, and automated-test suites.
 
 ## Architecture
 
@@ -26,9 +27,11 @@ React 19 + Vite frontend (port 5173)
         ▼
 FastAPI backend (port 8000)
         ├── SQLAlchemy → SQLite by default (bioplan.db)
-        ├── ML inference → serialized scikit-learn/XGBoost pipeline
-        ├── biomass / pricing / matching services
-        └── Haversine GIS queries
+        ├── ML inference → serialized PerCropRandomForestRegressor (yield_model.pkl)
+        ├── Open-Meteo live weather → IMD WeatherData fallback
+        ├── biomass / pricing / matching / procurement services
+        ├── Haversine GIS queries
+        └── Server-side Gemini chat service (/api/chat)
 
 DES crop-production data + IMD rainfall normals
         ▼
@@ -172,6 +175,7 @@ All protected routes require an `Authorization: Bearer <access_token>` header. A
 | **Farms** | `/api/farms` | `POST` | Farmer | `get_current_farmer` (buyers receive 403); creates farm under authenticated farmer. |
 | | `/api/farms` | `GET` | Farmer | `get_current_farmer` (buyers receive 403); returns only farms owned by authenticated farmer. |
 | | `/api/farms/{id}` | `GET` | Farmer (owner only) | `get_current_farmer` + ownership check (`farm.farmer_id == current_user.id`); returns 403 for non-owner farmers and buyers, 404 if missing. |
+| | `/api/farms/{id}/location` | `PATCH` | Farmer (owner only) | `get_current_farmer` + ownership check; updates farm `latitude` and `longitude`. |
 | | `/api/farms/{id}` | `DELETE` | Farmer (owner only) | `get_current_farmer` + ownership check; deletes owned farm and cascades related records (403 on non-owner/buyer, 404 if missing). |
 | **Predictions** | `/api/predictions/biomass` | `POST` | Owner only | Requires authenticated farm owner (`get_current_user` + `farm.farmer_id == current_user.id`; non-owners/buyers get 403, 404 if farm missing). |
 | | `/api/predictions/{farm_id}` | `GET` | Owner only | Requires authenticated farm owner (`get_current_user` + `farm.farmer_id == current_user.id`; non-owners/buyers get 403, 404 if farm missing). |
@@ -195,6 +199,7 @@ All protected routes require an `Authorization: Bearer <access_token>` header. A
 | | `/api/procurement/slots` | `POST` | Authenticated | Validates `application_id` ownership/consistency if sent; buyers naming `farm_id` require an active application to own demand (`403`); farmers may book own farm without an application. |
 | | `/api/procurement/slots/{slot_id}/book` | `POST` | Farmer (farm owner) | `get_current_farmer` + `farm.farmer_id == current_user.id`; claims unassigned `available` slot (`available -> booked`). |
 | | `/api/procurement/slots/{slot_id}/confirm` | `POST` | Buyer (slot owner) | `get_current_buyer` + slot/demand ownership; `booked -> confirmed` only (`409` otherwise). |
+| **Assistant** | `/api/chat` | `POST` | Authenticated | `get_current_user`; server-side Gemini assistant (`GEMINI_API_KEY`); rate-limited and returns safe errors without leaking credentials. |
 
 *(Note: `POST /api/auth/login-form-compat` is registered with `include_in_schema=False` for Swagger OAuth2 form compatibility and is intentionally omitted from `/openapi.json`; it is Public and rate-limited at 5 failed attempts/min per IP+email.)*
 
@@ -215,31 +220,32 @@ To regenerate the processed data:
 python3 ml/preprocessing/feature_engineering.py
 ```
 
-To train and compare Linear Regression, Random Forest, and XGBoost models, then overwrite the serialized model:
+To train and compare Linear Regression, Random Forest, Per-Crop Random Forest, and (when OpenMP/XGBoost is available) XGBoost models, then overwrite the serialized model:
 
 ```bash
 python3 ml/training/train.py
 ```
 
-Only the crop-yield model is ML; recoverable biomass, pricing, transport cost, and matching use deterministic formulas. On the 80/20 random split (`38,571` train / `9,643` test), **XGBoost** achieved MAE `1.8917`, RMSE `5.5328`, and R² `0.9393`; on the temporal split (train `<= 2010`, `n=37,649`; test `2011–2015`, `n=10,565`), XGBoost achieved pooled MAE `2.347282`, RMSE `6.862457`, and R² `0.910692` (with modest within-crop temporal R² from `-0.098165` for Cotton to `0.577607` for Sugarcane). Full provenance, per-crop metrics, and plausibility notes are in [docs/DATA_SOURCES.md](docs/DATA_SOURCES.md), [docs/DATA_INVENTORY.md](docs/DATA_INVENTORY.md), [ml/evaluation/model_comparison.md](ml/evaluation/model_comparison.md), [ml/evaluation/per_crop_metrics.md](ml/evaluation/per_crop_metrics.md), and [ml/evaluation/yield_plausibility.md](ml/evaluation/yield_plausibility.md).
+Only the crop-yield model is ML; recoverable biomass, pricing, transport cost, and matching use deterministic formulas. On the 80/20 random split (`38,571` train / `9,643` test), **`PerCropRandomForestRegressor`** achieved MAE `1.7428`, RMSE `5.5115`, and R² `0.9398`; on the temporal split (train `<= 2010`, `n=37,649`; test `2011–2015`, `n=10,565`), it achieved pooled MAE `2.241266`, RMSE `6.922536`, and R² `0.909121` (with within-crop temporal R² from `0.312754` for Cotton to `0.655820` for Wheat, improving temporal MAE across all 5 crops over the prior XGBoost baseline). Full provenance, per-crop metrics, and plausibility notes are in [docs/DATA_SOURCES.md](docs/DATA_SOURCES.md), [docs/DATA_INVENTORY.md](docs/DATA_INVENTORY.md), [ml/evaluation/model_comparison.md](ml/evaluation/model_comparison.md), [ml/evaluation/per_crop_metrics.md](ml/evaluation/per_crop_metrics.md), and [ml/evaluation/yield_plausibility.md](ml/evaluation/yield_plausibility.md).
 
 ## Testing and checks
 
-From the repository root, with Python dependencies installed:
+From the repository root, with Python 3.10+ dependencies installed:
 
 ```bash
-python3 -m pytest -q
+PYTHONPATH=. python3 -m pytest -q
 ```
 
 For frontend static checks:
 
 ```bash
 cd frontend
+npm ci
 npm run lint
 npm run build
 ```
 
-The backend test suite (**108 tests**) covers authentication, farm/buyer flows, prediction persistence, transport/profit math, matching, GIS proximity, procurement privacy (`INT-04`), and the empirical-data preprocessing path.
+The backend test suite covers authentication (`tests/test_authorization.py`, `tests/test_security.py`), farm/buyer flows, prediction persistence, transport/profit math, matching, GIS proximity, multi-crop ML plausibility (`tests/test_bioplan.py`), procurement privacy (`tests/test_procurement_privacy.py`), server-side Gemini chat (`tests/test_chat.py`), and the empirical-data preprocessing path (`tests/test_data_ingestion.py`). *(Note: macOS environments without `libomp` cannot load `XGBRegressor` for the 2 XGBoost candidate tests in `test_data_ingestion.py`, while runtime inference and `PerCropRandomForestRegressor` run purely on `scikit-learn`.)*
 
 ## Configuration
 
@@ -255,15 +261,18 @@ The backend test suite (**108 tests**) covers authentication, farm/buyer flows, 
 | `HOST` / `PORT` | `0.0.0.0` / `8000` | Backend bind settings. |
 | `CORS_ALLOWED_ORIGINS` | localhost Vite/React URLs | Comma-separated allowed origins. |
 | `COST_PER_KM` | `5.0` | Freight rate used by transport calculations. |
+| `GEMINI_API_KEY` | unset | Server-side Google Gemini API key for `POST /api/chat` (never expose via a frontend `VITE_` variable). |
+| `GEMINI_MODEL` | `gemini-3.5-flash` | Gemini model ID used by `backend/app/services/chat.py`. |
 | `VITE_API_BASE_URL` | `http://localhost:8000` | Frontend-only API base URL. |
 
 `DATA_GOV_IN_API_KEY` appears in `.env.example` for future automated refreshes; the present pipeline uses the committed source files and does not call that service.
 
 ## Known limitations
 
-- `ml/data_ingestion/load_weather_db.py` loads IMD district rainfall normals into `WeatherData` (3,180 rows across 636 districts), leaving 233 of 651 raw processed `(state, district)` pairs without a row so runtime estimates there use explicit `default_fallback` (`25.0 °C`, `500.0 mm`).
-- Training and runtime temperature is a seasonal/state climatological approximation, and rainfall is a district normal, not observed weather; crop data ends in 2015.
-- Only crop yield is ML; residue coefficients (except Rice/Wheat CRR matching SSS-NIBE (MNRE) National Biomass Atlas crop-residue ratios, `https://nibe.res.in/english/pdf/Crops-CRR-and-CV.xlsx`, file accessed 2026-12-04; publication year not stated in the fetched file), base prices, freight rate, matching weights, 45-day window, and no-prediction fallbacks are project assumptions or design choices, and distances are straight-line Haversine.
+- Runtime weather lookup tries Open-Meteo live conditions (`live_weather`) first for valid farm coordinates, then falls back to IMD district normals in `WeatherData` (`district_normal`, loaded by `ml/data_ingestion/load_weather_db.py`), and finally to explicit defaults (`25.0 °C`, `500.0 mm`, `default_fallback`).
+- Training temperature is a seasonal/state climatological approximation, and rainfall in training is a district normal, not observed weather; DES crop data ends in 2015, has no explicit irrigation column, and uses district-level `area_ha`.
+- `Sugarcane` `Rabi`/`Summer` inputs are normalized to `Whole Year` at inference time based on empirical dataset distribution (`78.02%` `Whole Year`), and `PerCropRandomForestRegressor` improves temporal MAE across all 5 crops while remaining marginally behind `XGBoost` on pooled temporal RMSE (`6.9225` vs. `6.8625`).
+- Only crop yield is ML; residue/recovery factors are grounded in MNRE (SSS-NIBE National Biomass Atlas) and ICAR references in [docs/DATA_INVENTORY.md](docs/DATA_INVENTORY.md), while base prices, freight rate, matching weights, and the 45-day availability window are project assumptions or design choices, and distances are straight-line Haversine.
 - Pooled R² is inflated by sugarcane's scale, recent years (2011–2015) are under-predicted, the API's random-split 80% `uncertainty` interval is narrower than temporal spread, and cotton yield units are unverified (`confidence` is `null`).
 - `GET /api/gis/nearby-farms` returns reduced buyer-safe farm records (`farmer_id`/`farmer_name`/`farmer_contact` = `null` and 2-decimal coordinates with `location_approximate: true` per `D-01` until an application is `accepted`), while `farm_name` remains populated for `NearbyFarmsTable.jsx` and `BuyerDashboard.jsx`'s `#buyer-slot-farm` dropdown still reads `nearbyFarms` pending frontend alignment; `User.phone` is stored on role registration and returned via `/api/auth/me`, while procurement `farmer_contact` never falls back to `User.phone`; password reset logs tokens only to the dev console (`APP_ENV=development`); access tokens sit in `localStorage`; there are no Alembic migrations, Dockerfiles, or CI workflows.
 
