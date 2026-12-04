@@ -694,4 +694,52 @@ def test_auth_me_and_procurement_workflow(client):
     assert slot_confirm.json()["status"] == "confirmed"
 
 
+# --- PHASE-5: Multi-Crop ML Validation & Plausibility Tests ---
+
+def test_five_crop_plausibility_and_consistency():
+    """Verify realistic yield predictions and determinism across all five supported crops."""
+    from ml.inference import get_model_metadata, get_yield_uncertainty
+
+    cases = [
+        ("Punjab", "Ludhiana", "Kharif", "Rice (Paddy)", 5.0, 30.0, 800.0, 1.0, 7.0),
+        ("Punjab", "Ludhiana", "Rabi", "Wheat", 5.0, 18.0, 150.0, 1.0, 7.0),
+        ("Karnataka", "Belagavi", "Whole Year", "Sugarcane", 5.0, 26.0, 800.0, 55.0, 120.0),
+        ("Maharashtra", "Nagpur", "Kharif", "Cotton", 5.0, 30.0, 800.0, 0.3, 6.0),
+        ("Karnataka", "Davanagere", "Kharif", "Maize", 5.0, 26.0, 650.0, 0.5, 10.0),
+    ]
+    metadata = get_model_metadata()
+    assert metadata is not None
+    assert metadata["algorithm"] == "PerCropRandomForestRegressor"
+
+    for state, district, season, crop, area_ha, temp_c, rain_mm, low, high in cases:
+        pred_1 = predict_yield(state, district, season, crop, area_ha, temp_c, rain_mm)
+        pred_2 = predict_yield(state, district, season, crop, area_ha, temp_c, rain_mm)
+        assert isinstance(pred_1, float)
+        assert pred_1 == pred_2, f"Non-deterministic prediction for {crop}"
+        assert low <= pred_1 <= high, f"{crop} yield {pred_1:.2f} t/ha outside [{low}, {high}]"
+
+        interval = get_yield_uncertainty(crop, pred_1, metadata)
+        assert interval is not None
+        lower, upper = interval
+        assert 0.0 <= lower <= upper
+
+
+def test_irrigated_sugarcane_plausibility():
+    """Verify irrigated Sugarcane regions predict near the ~80-85 t/ha benchmark and handle Rabi normalization."""
+    belagavi = predict_yield("Karnataka", "Belagavi", "Whole Year", "Sugarcane", 5.0, 26.0, 800.0)
+    visakhapatnam = predict_yield("Andhra Pradesh", "Visakhapatnam", "Whole Year", "Sugarcane", 5.0, 28.0, 1000.0)
+    # Harvest-month heuristic may pass Rabi; inference should normalize to Whole Year rather than 13-row Rabi noise
+    rabi_normalized = predict_yield("Karnataka", "Belagavi", "Rabi", "Sugarcane", 5.0, 26.0, 800.0)
+    assert 65.0 <= belagavi <= 105.0
+    assert 65.0 <= visakhapatnam <= 105.0
+    assert rabi_normalized == belagavi
+
+
+def test_ml_inference_rejects_missing_weather():
+    """Verify predict_yield rejects missing temperature_c or rainfall_mm rather than guessing silently."""
+    with pytest.raises(ValueError):
+        predict_yield("Punjab", "Ludhiana", "Kharif", "Rice (Paddy)", 5.0, temperature_c=None, rainfall_mm=800.0)
+    with pytest.raises(ValueError):
+        predict_yield("Punjab", "Ludhiana", "Kharif", "Rice (Paddy)", 5.0, temperature_c=30.0, rainfall_mm=None)
+
 
