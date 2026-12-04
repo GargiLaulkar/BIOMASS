@@ -88,6 +88,10 @@ class FarmCreate(BaseModel):
     state: str
     crops: Optional[List[FarmCropCreate]] = None
 
+class FarmLocationUpdate(BaseModel):
+    latitude: float = Field(..., ge=-90, le=90)
+    longitude: float = Field(..., ge=-180, le=180)
+
 class FarmResponse(BaseModel):
     id: int
     farmer_id: int
@@ -156,7 +160,7 @@ class BiomassPredictionRequest(BaseModel):
 class InputsUsed(BaseModel):
     temperature_c: float
     rainfall_mm: float
-    source: Literal["district_normal", "default_fallback"]
+    source: Literal["live_weather", "district_normal", "default_fallback"]
     note: str
 
 # DATA-02/03

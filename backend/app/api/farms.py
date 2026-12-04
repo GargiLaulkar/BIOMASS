@@ -4,7 +4,7 @@ from typing import List
 
 from database.db import get_db
 from database.models import Farm, FarmCrop, User
-from backend.app.schemas.schemas import FarmCreate, FarmResponse
+from backend.app.schemas.schemas import FarmCreate, FarmLocationUpdate, FarmResponse
 from backend.app.auth_utils import get_current_farmer
 
 router = APIRouter(prefix="/api/farms", tags=["Farms"])
@@ -59,6 +59,26 @@ def get_farm(id: int, current_user: User = Depends(get_current_farmer), db: Sess
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Forbidden: You are not authorized to view this farm"
         )
+    return farm
+
+@router.patch("/{id}/location", response_model=FarmResponse)
+def update_farm_location(id: int, location_in: FarmLocationUpdate, current_user: User = Depends(get_current_farmer), db: Session = Depends(get_db)):
+    farm = db.query(Farm).filter(Farm.id == id).first()
+    if not farm:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Farm with id {id} not found"
+        )
+    if farm.farmer_id != current_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Forbidden: You can only update your own farms"
+        )
+
+    farm.latitude = location_in.latitude
+    farm.longitude = location_in.longitude
+    db.commit()
+    db.refresh(farm)
     return farm
 
 @router.delete("/{id}", status_code=status.HTTP_204_NO_CONTENT)

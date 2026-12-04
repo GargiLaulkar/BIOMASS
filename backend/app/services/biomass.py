@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 from database.models import Farm, Crop, FarmCrop, WeatherData, YieldPrediction, BiomassPrediction
 from ml.inference import predict_yield, get_model_metadata, get_yield_uncertainty
 from ml.preprocessing.clean import DISTRICT_NAME_RECONCILIATION
+from backend.app.services.weather import get_live_weather
 
 logger = logging.getLogger(__name__)
 
@@ -33,7 +34,9 @@ def calculate_biomass_prediction(farm_id: int, crop_id: int, cultivated_area: fl
     farm_crop = db.query(FarmCrop).filter(FarmCrop.farm_id == farm_id, FarmCrop.crop_id == crop_id).first()
     season = farm_crop.season if farm_crop else ("Rabi" if harvest_date.month in [11, 12, 1, 2, 3, 4] else "Kharif")
     
-    # 4. Fetch weather data for normalized state/district and season
+    # 4. Use live farm-coordinate weather when available, then district normals,
+    # then explicit defaults. An unavailable provider must not block prediction.
+    live_weather = get_live_weather(farm.latitude, farm.longitude)
     state_key = str(farm.state).strip().upper() if farm.state else ""
     district_key = _normalize_weather_key(farm.district)
     weather_season = (
@@ -42,18 +45,24 @@ def calculate_biomass_prediction(farm_id: int, crop_id: int, cultivated_area: fl
         "Summer" if season == "Summer" else
         "Whole Year"
     )
-    weather = db.query(WeatherData).filter(
-        WeatherData.state == state_key,
-        WeatherData.district == district_key,
-        WeatherData.season == weather_season,
-    ).first()
+    if live_weather is not None:
+        temp = live_weather["temperature_c"]
+        rainfall = live_weather["rainfall_mm"]
+        source = live_weather["source"]
+        note = live_weather["note"]
+    else:
+        weather = db.query(WeatherData).filter(
+            WeatherData.state == state_key,
+            WeatherData.district == district_key,
+            WeatherData.season == weather_season,
+        ).first()
 
-    if weather is not None:
+    if live_weather is None and weather is not None:
         temp = float(weather.temperature_c if weather.temperature_c is not None else weather.temperature)
         rainfall = float(weather.rainfall_mm if weather.rainfall_mm is not None else weather.rainfall)
         source = "district_normal"
         note = "District climatological normal (IMD), not a forecast; temperature is a seasonal/state approximation."
-    else:
+    elif live_weather is None:
         temp = DEFAULT_TEMPERATURE_C
         rainfall = DEFAULT_RAINFALL_MM
         source = "default_fallback"
@@ -86,7 +95,9 @@ def calculate_biomass_prediction(farm_id: int, crop_id: int, cultivated_area: fl
         rainfall_mm=rainfall
     )
     
-    # 6. Calculate biomass using coefficients
+    # 6. Calculate technically recoverable field residue using coefficients.
+    # residue_ratio is gross field residue per unit crop product; recovery_factor
+    # is a technical collection fraction, not a surplus-availability estimate.
     # biomass_quantity = predicted_yield * cultivated_area * residue_ratio * recovery_factor
     biomass_qty = predicted_yield_val * cultivated_area * crop.residue_ratio * crop.recovery_factor
     scale = cultivated_area * crop.residue_ratio * crop.recovery_factor
