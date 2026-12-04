@@ -8,6 +8,7 @@ passlib[bcrypt]>=1.7.4
 bcrypt>=4.0.1
 sqlalchemy>=2.0.25
 python-dotenv>=1.0.1
+google-genai>=1.0.0,<4.0.0
 
 # Machine Learning
 pandas>=2.2.0
