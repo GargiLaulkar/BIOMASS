@@ -10,13 +10,13 @@ Trained on **38571** samples, evaluated on **9643** samples (80/20 split, random
 ## Results
 
 ```
-            Model    MAE   RMSE  R2 Score
-Linear Regression 5.0215 9.5255    0.8201
-    Random Forest 1.7821 5.7075    0.9354
-          XGBoost 1.8917 5.5328    0.9393
+                 Model    MAE   RMSE  R2 Score
+     Linear Regression 5.0215 9.5255    0.8201
+         Random Forest 1.7813 5.7067    0.9354
+Per-Crop Random Forest 1.7428 5.5115    0.9398
 ```
 
-**Selected Model:** XGBoost (R² Score: 0.9393)
+**Selected Model:** Per-Crop Random Forest (R² Score: 0.9398)
 
 ## Temporal split (DATA-04)
 
@@ -26,18 +26,18 @@ Linear Regression 5.0215 9.5255    0.8201
 | Candidate | Random MAE | Random RMSE | Random R2 | Temporal MAE | Temporal RMSE | Temporal R2 |
 |---|---:|---:|---:|---:|---:|---:|
 | Linear Regression | 5.021500 | 9.525500 | 0.820100 | 5.204791 | 9.968388 | 0.811556 |
-| Random Forest | 1.782100 | 5.707500 | 0.935400 | 2.251977 | 7.062927 | 0.905397 |
-| XGBoost | 1.891700 | 5.532800 | 0.939300 | 2.347282 | 6.862457 | 0.910692 |
+| Random Forest | 1.781300 | 5.706700 | 0.935400 | 2.250796 | 7.064384 | 0.905358 |
+| Per-Crop Random Forest | 1.742800 | 5.511500 | 0.939800 | 2.241266 | 6.922536 | 0.909121 |
 
 - Naive per-crop training mean baseline: MAE=3.896753, RMSE=10.609131, R2=0.786552.
-- Selected algorithm sensitivity without 2015: MAE=2.353689, RMSE=6.895378, R2=0.910073 (n_test=10383, years 2011–2014).
+- Selected algorithm sensitivity without 2015: MAE=2.245998, RMSE=6.949683, R2=0.908651 (n_test=10383, years 2011–2014).
 
 ### Per-crop residual interval comparison
 
-- Cotton: temporal width 2.125499 t/ha; random width 2.029969 t/ha; temporal interval is wider by 1.047x (temporal q10=-0.626893, q90=1.498606).
-- Maize: temporal width 2.634762 t/ha; random width 1.969989 t/ha; temporal interval is wider by 1.337x (temporal q10=-0.492290, q90=2.142471).
-- Rice (Paddy): temporal width 1.554756 t/ha; random width 1.473013 t/ha; temporal interval is wider by 1.055x (temporal q10=-0.376169, q90=1.178588).
-- Sugarcane: temporal width 32.999510 t/ha; random width 29.093719 t/ha; temporal interval is wider by 1.134x (temporal q10=-12.878277, q90=20.121234).
-- Wheat: temporal width 1.559427 t/ha; random width 1.379076 t/ha; temporal interval is wider by 1.131x (temporal q10=-0.460668, q90=1.098759).
+- Cotton: temporal width 2.014834 t/ha; random width 1.691489 t/ha; temporal interval is wider by 1.191x (temporal q10=-0.477829, q90=1.537005).
+- Maize: temporal width 2.231196 t/ha; random width 1.730736 t/ha; temporal interval is wider by 1.289x (temporal q10=-0.398392, q90=1.832804).
+- Rice (Paddy): temporal width 1.241566 t/ha; random width 1.059513 t/ha; temporal interval is wider by 1.172x (temporal q10=-0.199933, q90=1.041633).
+- Sugarcane: temporal width 31.011773 t/ha; random width 27.711514 t/ha; temporal interval is wider by 1.119x (temporal q10=-11.340840, q90=19.670933).
+- Wheat: temporal width 1.308650 t/ha; random width 1.033710 t/ha; temporal interval is wider by 1.266x (temporal q10=-0.287788, q90=1.020861).
 
 Recommendation: random-split residual intervals are too narrow for crops marked wider under temporal validation.

@@ -1,20 +1,20 @@
 {
-  "algorithm": "XGBRegressor",
+  "algorithm": "PerCropRandomForestRegressor",
   "candidates": {
     "linear_regression": {
       "mae": 5.0215,
       "r2": 0.8201,
       "rmse": 9.5255
     },
-    "random_forest": {
-      "mae": 1.7821,
-      "r2": 0.9354,
-      "rmse": 5.7075
+    "per-crop_random_forest": {
+      "mae": 1.7428,
+      "r2": 0.9398,
+      "rmse": 5.5115
     },
-    "xgboost": {
-      "mae": 1.8917,
-      "r2": 0.9393,
-      "rmse": 5.5328
+    "random_forest": {
+      "mae": 1.7813,
+      "r2": 0.9354,
+      "rmse": 5.7067
     }
   },
   "caveats": [
@@ -36,7 +36,7 @@
     "rows_test": 9643,
     "rows_total": 48214,
     "rows_train": 38571,
-    "sha256": "38b327a7bf22c16ce5b27951a7ada4b1b475c2dfa22f182240fee53b4dd0a8ce",
+    "sha256": "fc770455252e472dad6dfa0f54b62c72eb41900804bae9fc648ae43ffa8bed86",
     "year_max": null,
     "year_min": null
   },
@@ -51,71 +51,71 @@
   ],
   "library_versions": {
     "joblib": "1.5.3",
-    "numpy": "2.3.5",
+    "numpy": "2.0.2",
     "pandas": "2.3.3",
-    "python": "3.14.0",
-    "scikit-learn": "1.8.0",
-    "xgboost": "3.4.1"
+    "python": "3.9.6",
+    "scikit-learn": "1.6.1",
+    "xgboost": null
   },
   "metrics_overall": {
-    "mae": 1.891666,
-    "r2": 0.939292,
-    "rmse": 5.532752
+    "mae": 1.742807,
+    "r2": 0.939757,
+    "rmse": 5.511512
   },
-  "model_version": "xgboost-20261204-cd6ffbd5",
+  "model_version": "percroprandomforestregressor-20261204-45a7b4b1",
   "random_state": 42,
   "split": {
     "test_fraction": 0.2,
     "type": "random"
   },
   "target": "yield_tons_per_ha",
-  "trained_at_utc": "2026-12-04T05:53:02.078914+00:00",
+  "trained_at_utc": "2026-12-04T20:12:55.771518+00:00",
   "uncertainty": {
     "insufficient_data_crops": [],
     "level": 0.8,
     "method": "holdout_residual_quantiles",
     "overall": {
-      "mae": 1.891666,
+      "mae": 1.742807,
       "n": 9643,
-      "residual_q10": -1.133306,
-      "residual_q90": 1.353554,
-      "rmse": 5.532752
+      "residual_q10": -0.993107,
+      "residual_q90": 1.174261,
+      "rmse": 5.511512
     },
     "per_crop": {
       "Cotton": {
-        "mae": 0.638547,
+        "mae": 0.522811,
         "n": 832,
-        "residual_q10": -1.060482,
-        "residual_q90": 0.969487,
-        "rmse": 0.850503
+        "residual_q10": -0.847984,
+        "residual_q90": 0.843505,
+        "rmse": 0.765407
       },
       "Maize": {
-        "mae": 0.657718,
+        "mae": 0.56255,
         "n": 2764,
-        "residual_q10": -0.866006,
-        "residual_q90": 1.103983,
-        "rmse": 0.958159
+        "residual_q10": -0.870182,
+        "residual_q90": 0.860554,
+        "rmse": 0.835375
       },
       "Rice (Paddy)": {
-        "mae": 0.469948,
+        "mae": 0.332011,
         "n": 2964,
-        "residual_q10": -0.730185,
-        "residual_q90": 0.742828,
-        "rmse": 0.629808
+        "residual_q10": -0.518854,
+        "residual_q90": 0.540659,
+        "rmse": 0.465975
       },
       "Sugarcane": {
-        "mae": 9.334017,
+        "mae": 9.010039,
         "n": 1479,
-        "residual_q10": -13.881974,
-        "residual_q90": 15.211745,
-        "rmse": 14.011739
+        "residual_q10": -13.507643,
+        "residual_q90": 14.203871,
+        "rmse": 13.99204
       },
       "Wheat": {
-        "mae": 0.432786,
+        "mae": 0.315517,
         "n": 1604,
-        "residual_q10": -0.709512,
-        "residual_q90": 0.669564,
-        "rmse": 0.558211
+        "residual_q10": -0.518926,
+        "residual_q90": 0.514784,
+        "rmse": 0.438757
       }
     },
     "quantiles": [
