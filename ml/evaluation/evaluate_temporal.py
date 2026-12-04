@@ -13,7 +13,10 @@ from datetime import datetime, timezone
 import numpy as np
 import pandas as pd
 import sklearn
-import xgboost
+try:
+    import xgboost
+except Exception:
+    xgboost = None
 from sklearn.metrics import mean_absolute_error, root_mean_squared_error, r2_score
 
 from ml.training.train import (
@@ -230,7 +233,7 @@ def main(processed_path=None, output_dir=None):
     if missing:
         raise ValueError(f"Processed dataset missing required columns: {missing}")
 
-    candidates = build_candidate_models()
+    candidates = build_candidate_models(include_per_crop=True, require_xgboost=False)
     candidate_metrics = {}
     fitted = {}
     for name, pipeline in candidates.items():
@@ -239,7 +242,7 @@ def main(processed_path=None, output_dir=None):
         candidate_metrics[name] = metrics(test_df[TARGET_COLUMN], prediction)
         fitted[name] = (pipeline, prediction)
 
-    selected_name = "XGBoost"
+    selected_name = max(candidate_metrics, key=lambda name: candidate_metrics[name]["r2"])
     selected_pred = fitted[selected_name][1]
     baseline_pred = naive_crop_baseline(train_df, test_df)
 
@@ -256,7 +259,7 @@ def main(processed_path=None, output_dir=None):
     )
 
     sensitivity_df = test_df[test_df["year"].ne(2015)].copy()
-    sensitivity_pipeline = build_candidate_models()[selected_name]
+    sensitivity_pipeline = build_candidate_models(include_per_crop=True, require_xgboost=False)[selected_name]
     sensitivity_pipeline.fit(train_df[EVALUATION_FEATURE_COLUMNS], train_df[TARGET_COLUMN])
     sensitivity_pred = sensitivity_pipeline.predict(sensitivity_df[EVALUATION_FEATURE_COLUMNS])
     sensitivity_metrics = metrics(sensitivity_df[TARGET_COLUMN], sensitivity_pred)
@@ -316,7 +319,7 @@ def main(processed_path=None, output_dir=None):
         "versions": {
             "python": platform.python_version(),
             "scikit-learn": sklearn.__version__,
-            "xgboost": xgboost.__version__,
+            "xgboost": xgboost.__version__ if xgboost is not None else None,
             "pandas": pd.__version__,
             "numpy": np.__version__,
         },
@@ -348,18 +351,20 @@ def main(processed_path=None, output_dir=None):
         "| Candidate | Random MAE | Random RMSE | Random R2 | Temporal MAE | Temporal RMSE | Temporal R2 |",
         "|---|---:|---:|---:|---:|---:|---:|",
     ]
-    name_map = {
-        "Linear Regression": "linear_regression",
-        "Random Forest": "random_forest",
-        "XGBoost": "xgboost",
-    }
-    for name in ["Linear Regression", "Random Forest", "XGBoost"]:
-        random = random_candidates[name_map[name]]
+    for name in candidates:
+        key = name.lower().replace(" ", "_")
+        random = random_candidates.get(key)
         temporal = candidate_metrics[name]
-        lines.append(
-            f"| {name} | {random['mae']:.6f} | {random['rmse']:.6f} | {random['r2']:.6f} | "
-            f"{temporal['mae']:.6f} | {temporal['rmse']:.6f} | {temporal['r2']:.6f} |"
-        )
+        if random is not None:
+            lines.append(
+                f"| {name} | {random['mae']:.6f} | {random['rmse']:.6f} | {random['r2']:.6f} | "
+                f"{temporal['mae']:.6f} | {temporal['rmse']:.6f} | {temporal['r2']:.6f} |"
+            )
+        else:
+            lines.append(
+                f"| {name} | — | — | — | "
+                f"{temporal['mae']:.6f} | {temporal['rmse']:.6f} | {temporal['r2']:.6f} |"
+            )
     baseline = temporal_json["naive_baseline"]
     lines += [
         "",
@@ -377,16 +382,17 @@ def main(processed_path=None, output_dir=None):
     append_temporal_comparison(output_dir, "\n".join(lines))
 
     print("Python/scikit-learn/xgboost/pandas/numpy:")
+    xgb_ver = xgboost.__version__ if xgboost is not None else "unavailable"
     print(
         f"python={platform.python_version()} scikit-learn={sklearn.__version__} "
-        f"xgboost={xgboost.__version__} pandas={pd.__version__} numpy={np.__version__}"
+        f"xgboost={xgb_ver} pandas={pd.__version__} numpy={np.__version__}"
     )
     print(f"Processed CSV SHA-256: {processed_hash}")
     print(f"UTC timestamp: {timestamp}")
     print(f"n_train={len(train_df)} n_test={len(test_df)} train_years=1997-2010 test_years=2011-2015")
     print(f"Unseen (state,district) test share: {unseen_share:.6f}")
     print("Candidate metrics:")
-    for name in ["Linear Regression", "Random Forest", "XGBoost"]:
+    for name in candidates:
         print(
             f"{name}: temporal MAE={candidate_metrics[name]['mae']:.6f}, "
             f"RMSE={candidate_metrics[name]['rmse']:.6f}, R2={candidate_metrics[name]['r2']:.6f}"
