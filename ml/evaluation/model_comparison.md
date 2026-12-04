@@ -3,7 +3,7 @@
 ## Data Source
 
 **Training data**: Empirical DES APY crop production statistics (1997–2015) merged with IMD district rainfall normals.
-**NOT synthetic** — `generate_agricultural_data()` was retired from the production path in Prompt 01b.
+**NOT synthetic** — `generate_agricultural_data()` was retired from the production path.
 
 Trained on **38571** samples, evaluated on **9643** samples (80/20 split, random_state=42).
 
@@ -11,19 +11,33 @@ Trained on **38571** samples, evaluated on **9643** samples (80/20 split, random
 
 ```
             Model    MAE   RMSE  R2 Score
-Linear Regression 4.8819 9.5629    0.8186
-    Random Forest 1.7841 5.7114    0.9353
+Linear Regression 5.0215 9.5255    0.8201
+    Random Forest 1.7821 5.7075    0.9354
           XGBoost 1.8917 5.5328    0.9393
 ```
 
 **Selected Model:** XGBoost (R² Score: 0.9393)
 
-## Notes on Real-Data R²
+## Temporal split (DATA-04)
 
-The R² on empirical data is expected to be substantially lower than the prior synthetic-data result (R²=0.9911). This is correct behaviour and not a regression:
+- Split: train years 1997–2010 (`n_train=37649`); test years 2011–2015 (`n_test=10565`).
+- Test rows with (state, district) unseen in training: 0.027638.
 
-- The synthetic generator encoded a direct analytical relationship between rainfall/temperature and yield, making regression trivially easy.
-- Real DES data reflects genuine agronomic variability — soil type, variety, irrigation access, pest pressure, input quality — none of which are captured in the 7-feature schema.
-- Sugarcane (5–160 MT/ha) and low-yield grain crops (1–8 MT/ha) coexist in the same dataset, producing high inter-crop variance that inflates MSE without implying model failure.
-- Temperature is assigned from climatological seasonal baselines (not measured IMD temperature data), reducing its predictive signal.
-- A lower honest R² is the correct outcome of using real data. Do not re-tune to inflate this figure artificially.
+| Candidate | Random MAE | Random RMSE | Random R2 | Temporal MAE | Temporal RMSE | Temporal R2 |
+|---|---:|---:|---:|---:|---:|---:|
+| Linear Regression | 5.021500 | 9.525500 | 0.820100 | 5.204791 | 9.968388 | 0.811556 |
+| Random Forest | 1.782100 | 5.707500 | 0.935400 | 2.251977 | 7.062927 | 0.905397 |
+| XGBoost | 1.891700 | 5.532800 | 0.939300 | 2.347282 | 6.862457 | 0.910692 |
+
+- Naive per-crop training mean baseline: MAE=3.896753, RMSE=10.609131, R2=0.786552.
+- Selected algorithm sensitivity without 2015: MAE=2.353689, RMSE=6.895378, R2=0.910073 (n_test=10383, years 2011–2014).
+
+### Per-crop residual interval comparison
+
+- Cotton: temporal width 2.125499 t/ha; random width 2.029969 t/ha; temporal interval is wider by 1.047x (temporal q10=-0.626893, q90=1.498606).
+- Maize: temporal width 2.634762 t/ha; random width 1.969989 t/ha; temporal interval is wider by 1.337x (temporal q10=-0.492290, q90=2.142471).
+- Rice (Paddy): temporal width 1.554756 t/ha; random width 1.473013 t/ha; temporal interval is wider by 1.055x (temporal q10=-0.376169, q90=1.178588).
+- Sugarcane: temporal width 32.999510 t/ha; random width 29.093719 t/ha; temporal interval is wider by 1.134x (temporal q10=-12.878277, q90=20.121234).
+- Wheat: temporal width 1.559427 t/ha; random width 1.379076 t/ha; temporal interval is wider by 1.131x (temporal q10=-0.460668, q90=1.098759).
+
+Recommendation: random-split residual intervals are too narrow for crops marked wider under temporal validation.

@@ -75,7 +75,11 @@ def test_ml_inference():
     )
     assert isinstance(yield_pred, float)
     assert yield_pred > 0.0
-    assert 2.0 <= yield_pred <= 6.0  # reasonable rice yield range (empirical Punjab yield ~2.7 t/ha)
+    # 2026-12-04: retrained XGBoost yields 5.7585635 t/ha for this exact
+    # Punjab/Ludhiana, Kharif, Rice (Paddy), 5ha input with 30C and 800mm.
+    # The 3.0 lower bound is restored because the new measured prediction
+    # is well above it and the model is no longer using the old silent fallback.
+    assert 3.0 <= yield_pred <= 6.0
 
 def test_transport_cost_calculation():
     # Test formula: cost = distance_km * cost_per_km * quantity
@@ -303,7 +307,7 @@ def test_transport_and_profit_formulas():
     expected_profit = revenue - transport_cost
     assert expected_profit == 29800.0
 
-def test_predictions_endpoint(client):
+def test_predictions_endpoint(client, db_session):
     # Register farmer
     email = "pred_farmer@bioplan.com"
     client.post("/api/auth/register", json={
@@ -345,12 +349,41 @@ def test_predictions_endpoint(client):
     pred_resp = client.post("/api/predictions/biomass", json=pred_payload, headers=headers)
     assert pred_resp.status_code == 200
     assert pred_resp.json()["biomass_quantity"] > 0.0
+    assert pred_resp.json()["inputs_used"]["source"] in ("district_normal", "default_fallback")
+    assert isinstance(pred_resp.json()["inputs_used"]["temperature_c"], float)
+    assert isinstance(pred_resp.json()["inputs_used"]["rainfall_mm"], float)
+    assert pred_resp.json()["confidence"] is None
+    if pred_resp.json()["uncertainty"] is not None:
+        uncertainty = pred_resp.json()["uncertainty"]
+        assert set(uncertainty) == {"method", "lower", "upper", "note"}
+        assert uncertainty["method"] == "holdout_residual_quantiles"
+        assert uncertainty["lower"] <= pred_resp.json()["biomass_quantity"] <= uncertainty["upper"]
+    assert set(["id", "farm_id", "biomass_quantity", "availability_start", "availability_end", "confidence", "model_version", "inputs_used"]).issubset(pred_resp.json())
 
     # 2. Get latest predictions
     get_pred_resp = client.get(f"/api/predictions/{farm_id}", headers=headers)
     assert get_pred_resp.status_code == 200
     assert get_pred_resp.json()["biomass_prediction"] is not None
+    assert get_pred_resp.json()["biomass_prediction"]["inputs_used"]["source"] in ("district_normal", "default_fallback")
+    assert get_pred_resp.json()["biomass_prediction"]["uncertainty"] == pred_resp.json()["uncertainty"]
+    assert get_pred_resp.json()["biomass_prediction"]["model_version"] == pred_resp.json()["model_version"]
     assert get_pred_resp.json()["yield_prediction"] is not None
+
+    old_row = BiomassPrediction(
+        farm_id=farm_id,
+        biomass_quantity=1.0,
+        availability_start=date(2026, 10, 15),
+        availability_end=date(2026, 11, 29),
+        confidence=None,
+        model_version="biomass_formula_v1.0",
+        inputs_used_json=None,
+        uncertainty_json=None,
+    )
+    db_session.add(old_row)
+    db_session.commit()
+    get_old_resp = client.get(f"/api/predictions/{farm_id}", headers=headers)
+    assert get_old_resp.status_code == 200
+    assert get_old_resp.json()["biomass_prediction"]["inputs_used"] is None
 
 def test_pricing_supply_demand(client, db_session):
     # Retrieve base price
@@ -539,5 +572,125 @@ def test_gis_nearby_farms(client):
     assert len(farms_data) >= 1
     farm_names = [f["farm"]["farm_name"] for f in farms_data]
     assert "GIS Ludhiana Farm" in farm_names
-    assert farms_data[0]["distance_km"] < 5.0
+    matching = [f for f in farms_data if f["farm"]["farm_name"] == "GIS Ludhiana Farm"][0]
+    assert matching["distance_km"] < 5.0
+    assert matching["farmer_name"] == "GIS Near Farmer"
+
+
+def test_auth_me_and_procurement_workflow(client):
+    # 1. Register & login Farmer with phone number -> check Token.name and GET /api/auth/me
+    f_reg = client.post("/api/auth/farmer/register", json={
+        "name": "Harpreet Singh",
+        "email": "harpreet@bioplan.com",
+        "password": "TestPass123!Secure",
+        "phone": "9876543210",
+    })
+    assert f_reg.status_code == 201
+    f_login = client.post("/api/auth/farmer/login", json={
+        "email": "harpreet@bioplan.com",
+        "password": "TestPass123!Secure",
+    })
+    assert f_login.status_code == 200
+    assert f_login.json()["name"] == "Harpreet Singh"
+    f_headers = {"Authorization": f"Bearer {f_login.json()['access_token']}"}
+    me_resp = client.get("/api/auth/me", headers=f_headers)
+    assert me_resp.status_code == 200
+    assert me_resp.json()["name"] == "Harpreet Singh"
+    assert me_resp.json()["phone"] == "9876543210"
+
+    # 2. Register Buyer -> create facility -> post demand
+    b_reg = client.post("/api/auth/buyer/register", json={
+        "name": "Meera Nair",
+        "email": "meera.buyer@bioplan.com",
+        "password": "TestPass123!Secure",
+        "phone": "9123456780",
+    })
+    assert b_reg.status_code == 201
+    b_login = client.post("/api/auth/buyer/login", json={
+        "email": "meera.buyer@bioplan.com",
+        "password": "TestPass123!Secure",
+    })
+    assert b_login.status_code == 200
+    assert b_login.json()["name"] == "Meera Nair"
+    b_headers = {"Authorization": f"Bearer {b_login.json()['access_token']}"}
+
+    buyer_prof = client.post("/api/buyers", json={
+        "company_name": "Punjab Pellets Ltd",
+        "latitude": 30.9002,
+        "longitude": 75.8572,
+        "contact_information": "9123456780",
+    }, headers=b_headers).json()
+
+    demand_resp = client.post("/api/demand", json={
+        "biomass_type": "Rice (Paddy)",
+        "required_quantity": 40.0,
+        "procurement_start": "2026-10-20",
+        "procurement_end": "2026-12-15",
+        "offered_price": 3200.0,
+    }, headers=b_headers)
+    assert demand_resp.status_code == 201
+    demand = demand_resp.json()
+
+    # 3. Farmer registers a farm & applies to buyer request
+    farm_resp = client.post("/api/farms", json={
+        "farm_name": "Sutlej Acre",
+        "latitude": 30.9100,
+        "longitude": 75.8600,
+        "area": 6.0,
+        "district": "Ludhiana",
+        "state": "Punjab",
+    }, headers=f_headers)
+    assert farm_resp.status_code == 201
+    farm = farm_resp.json()
+
+    app_resp = client.post("/api/procurement/apply", json={
+        "demand_id": demand["id"],
+        "farm_id": farm["id"],
+        "offered_quantity": 25.0,
+        "farmer_contact": "9876543210",
+        "notes": "Baled paddy straw ready",
+    }, headers=f_headers)
+    assert app_resp.status_code == 201
+    app_data = app_resp.json()
+    assert app_data["status"] == "pending"
+    assert app_data["farmer_name"] == "Harpreet Singh"
+    assert app_data["farmer_contact"] == "9876543210"
+
+    # 4. Buyer lists incoming applications and accepts
+    inc_resp = client.get("/api/procurement/requests/incoming", headers=b_headers)
+    assert inc_resp.status_code == 200
+    assert any(a["id"] == app_data["id"] and a["farmer_name"] == "Harpreet Singh" for a in inc_resp.json())
+
+    acc_resp = client.post(f"/api/procurement/applications/{app_data['id']}/accept", headers=b_headers)
+    assert acc_resp.status_code == 200
+    assert acc_resp.json()["status"] == "accepted"
+
+    # Farmer sees accepted status
+    me_apps = client.get("/api/procurement/applications/me", headers=f_headers).json()
+    assert any(a["id"] == app_data["id"] and a["status"] == "accepted" for a in me_apps)
+
+    # 5. Buyer creates open slot -> Farmer books it -> Buyer confirms it
+    slot_create = client.post("/api/procurement/slots", json={
+        "buyer_id": buyer_prof["id"],
+        "demand_id": demand["id"],
+        "slot_date": "2026-10-25",
+        "time_window": "09:00 - 11:00",
+        "quantity_tonnes": 25.0,
+        "location_note": "Gate 2 Weighbridge",
+    }, headers=b_headers)
+    assert slot_create.status_code == 201
+    slot_id = slot_create.json()["id"]
+    assert slot_create.json()["status"] == "available"
+
+    slot_book = client.post(f"/api/procurement/slots/{slot_id}/book", json={
+        "farm_id": farm["id"],
+    }, headers=f_headers)
+    assert slot_book.status_code == 200
+    assert slot_book.json()["status"] == "booked"
+
+    slot_confirm = client.post(f"/api/procurement/slots/{slot_id}/confirm", headers=b_headers)
+    assert slot_confirm.status_code == 200
+    assert slot_confirm.json()["status"] == "confirmed"
+
+
 

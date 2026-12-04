@@ -1,18 +1,17 @@
 """
-ml/training/train.py — BioPlan AI Yield Model Training
-
-Production path: loads from ml/data/processed/crop_yield_weather_processed.csv
-(empirical DES APY + IMD climate normals, 48 k+ real rows).
-
-The generate_agricultural_data() function below is DEPRECATED from the
-production training path. It exists ONLY to support test-fixture generation
-in tests/test_data_ingestion.py and must NEVER be called from main().
+ml/training/train.py - BioPlan AI yield model training.
 """
 
 import os
 import sys
+import hashlib
+import json
+import platform
+from datetime import datetime, timezone
 import numpy as np
 import pandas as pd
+import sklearn
+import xgboost
 from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import OneHotEncoder
 from sklearn.compose import ColumnTransformer
@@ -21,16 +20,57 @@ from sklearn.linear_model import LinearRegression
 from sklearn.ensemble import RandomForestRegressor
 try:
     from xgboost import XGBRegressor
-except Exception:
+except Exception as exc:
     XGBRegressor = None
+    XGBOOST_IMPORT_ERROR = exc
+else:
+    XGBOOST_IMPORT_ERROR = None
 from sklearn.metrics import mean_absolute_error, root_mean_squared_error, r2_score
 import joblib
 
-# Make sure evaluation, models, and data directories exist
-os.makedirs("ml/evaluation", exist_ok=True)
-os.makedirs("ml/models", exist_ok=True)
-os.makedirs("ml/data", exist_ok=True)
-os.makedirs("docs", exist_ok=True)
+FEATURE_COLUMNS = [
+    "state", "district", "crop", "season",
+    "area_ha", "temperature_c", "rainfall_mm",
+]
+TARGET_COLUMN = "yield_tons_per_ha"
+RANDOM_STATE = 42
+
+
+def build_preprocessor():
+    categorical_cols = ["state", "district", "crop", "season"]
+    numerical_cols = ["area_ha", "temperature_c", "rainfall_mm"]
+    return ColumnTransformer(
+        transformers=[
+            ("cat", OneHotEncoder(handle_unknown="ignore", sparse_output=False),
+             categorical_cols)
+        ],
+        remainder="passthrough"
+    )
+
+
+def build_candidate_models():
+    if XGBRegressor is None:
+        cause = str(XGBOOST_IMPORT_ERROR) if XGBOOST_IMPORT_ERROR is not None else "unknown import failure"
+        raise RuntimeError(
+            "XGBoost could not be imported; training stopped. "
+            f"Cause: {cause}. Install a compatible xgboost/OpenMP runtime and retry."
+        )
+
+    preprocessor = build_preprocessor()
+    return {
+        "Linear Regression": Pipeline(steps=[
+            ("preprocessor", preprocessor),
+            ("model", LinearRegression())
+        ]),
+        "Random Forest": Pipeline(steps=[
+            ("preprocessor", build_preprocessor()),
+            ("model", RandomForestRegressor(n_estimators=100, random_state=RANDOM_STATE))
+        ]),
+        "XGBoost": Pipeline(steps=[
+            ("preprocessor", build_preprocessor()),
+            ("model", XGBRegressor(n_estimators=100, random_state=RANDOM_STATE, verbosity=0))
+        ]),
+    }
 
 # ---------------------------------------------------------------------------
 # DEPRECATED — TEST FIXTURE GENERATION ONLY — NOT CALLED BY main()
@@ -170,7 +210,14 @@ def load_processed_data(processed_path: str = None) -> pd.DataFrame:
     return df
 
 
-def main(processed_path: str = None):
+def main(processed_path: str = None, model_dir: str = None, evaluation_dir: str = None, model_filename: str = "yield_model.pkl"):
+    models = build_candidate_models()
+
+    model_dir = model_dir or os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "models"))
+    evaluation_dir = evaluation_dir or os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "evaluation"))
+    os.makedirs(model_dir, exist_ok=True)
+    os.makedirs(evaluation_dir, exist_ok=True)
+
     print("Loading empirical crop yield dataset from ml/data/processed/ ...")
     df = load_processed_data(processed_path)
     print(f"Loaded processed dataset. Shape: {df.shape}")
@@ -181,42 +228,12 @@ def main(processed_path: str = None):
           f"max: {df['yield_tons_per_ha'].max():.3f}")
 
     # Split into features (X) and target (y)
-    X = df[["state", "district", "crop", "season",
-            "area_ha", "temperature_c", "rainfall_mm"]]
-    y = df["yield_tons_per_ha"]
+    X = df[FEATURE_COLUMNS]
+    y = df[TARGET_COLUMN]
 
     X_train, X_test, y_train, y_test = train_test_split(
-        X, y, test_size=0.2, random_state=42
+        X, y, test_size=0.2, random_state=RANDOM_STATE
     )
-
-    # Preprocessing pipeline — unchanged structure from prior version
-    categorical_cols = ["state", "district", "crop", "season"]
-    numerical_cols = ["area_ha", "temperature_c", "rainfall_mm"]
-
-    preprocessor = ColumnTransformer(
-        transformers=[
-            ("cat", OneHotEncoder(handle_unknown="ignore", sparse_output=False),
-             categorical_cols)
-        ],
-        remainder="passthrough"
-    )
-
-    # Define models
-    models = {
-        "Linear Regression": Pipeline(steps=[
-            ("preprocessor", preprocessor),
-            ("model", LinearRegression())
-        ]),
-        "Random Forest": Pipeline(steps=[
-            ("preprocessor", preprocessor),
-            ("model", RandomForestRegressor(n_estimators=100, random_state=42))
-        ]),
-    }
-    if XGBRegressor is not None:
-        models["XGBoost"] = Pipeline(steps=[
-            ("preprocessor", preprocessor),
-            ("model", XGBRegressor(n_estimators=100, random_state=42, verbosity=0))
-        ])
 
     comparison_results = []
     best_r2 = -float("inf")
@@ -247,48 +264,148 @@ def main(processed_path: str = None):
             best_model_name = name
             best_pipeline = pipeline
 
-    # Log results to ml/evaluation/model_comparison.md
     comparison_df = pd.DataFrame(comparison_results)
     n_train = len(X_train)
     n_test = len(X_test)
 
-    with open("ml/evaluation/model_comparison.md", "w", encoding="utf-8") as f:
+    comparison_path = os.path.join(evaluation_dir, "model_comparison.md")
+    with open(comparison_path, "w", encoding="utf-8") as f:
         f.write("# Model Comparison Report\n\n")
         f.write("## Data Source\n\n")
         f.write("**Training data**: Empirical DES APY crop production statistics "
                 "(1997–2015) merged with IMD district rainfall normals.\n")
         f.write("**NOT synthetic** — `generate_agricultural_data()` was retired "
-                "from the production path in Prompt 01b.\n\n")
+                "from the production path.\n\n")
         f.write(f"Trained on **{n_train}** samples, evaluated on **{n_test}** samples "
-                f"(80/20 split, random_state=42).\n\n")
+                "(80/20 split, random_state=42).\n\n")
         f.write("## Results\n\n")
         f.write("```\n")
         f.write(comparison_df.to_string(index=False))
         f.write("\n```\n\n")
-        f.write(f"**Selected Model:** {best_model_name} (R² Score: {best_r2:.4f})\n\n")
-        f.write("## Notes on Real-Data R²\n\n")
-        f.write("The R² on empirical data is expected to be substantially lower than "
-                "the prior synthetic-data result (R²=0.9911). This is correct behaviour "
-                "and not a regression:\n\n")
-        f.write("- The synthetic generator encoded a direct analytical relationship "
-                "between rainfall/temperature and yield, making regression trivially easy.\n")
-        f.write("- Real DES data reflects genuine agronomic variability — soil type, "
-                "variety, irrigation access, pest pressure, input quality — none of which "
-                "are captured in the 7-feature schema.\n")
-        f.write("- Sugarcane (5–160 MT/ha) and low-yield grain crops (1–8 MT/ha) "
-                "coexist in the same dataset, producing high inter-crop variance that "
-                "inflates MSE without implying model failure.\n")
-        f.write("- Temperature is assigned from climatological seasonal baselines "
-                "(not measured IMD temperature data), reducing its predictive signal.\n")
-        f.write("- A lower honest R² is the correct outcome of using real data. "
-                "Do not re-tune to inflate this figure artificially.\n")
+        f.write(f"**Selected Model:** {best_model_name} (R² Score: {best_r2:.4f})\n")
 
-    print(f"\nSaved model comparison report to ml/evaluation/model_comparison.md")
-
-    # Save the best model
-    model_path = "ml/models/yield_model.pkl"
+    model_path = os.path.join(model_dir, model_filename)
     joblib.dump(best_pipeline, model_path)
+    model_sha = hashlib.sha256(open(model_path, "rb").read()).hexdigest()
+
+    estimator = best_pipeline.named_steps["model"]
+    estimator_name = estimator.__class__.__name__
+    if estimator_name == "XGBRegressor":
+        algorithm_token = "xgboost"
+    elif estimator_name == "RandomForestRegressor":
+        algorithm_token = "randomforest"
+    else:
+        algorithm_token = estimator_name.lower()
+    model_version = f"{algorithm_token}-{datetime.now(timezone.utc).strftime('%Y%m%d')}-{model_sha[:8]}"
+
+    heldout_preds = best_pipeline.predict(X_test)
+    residuals = (y_test.to_numpy(dtype=float) - heldout_preds.astype(float))
+    test_crops = X_test["crop"].to_numpy()
+
+    per_crop = {}
+    insufficient = []
+    for crop_name in sorted(pd.unique(test_crops).tolist()):
+        crop_mask = test_crops == crop_name
+        crop_residuals = residuals[crop_mask]
+        n_crop = int(crop_residuals.size)
+        if n_crop < 30:
+            insufficient.append(str(crop_name))
+            continue
+        actual = y_test.to_numpy(dtype=float)[crop_mask]
+        predicted = heldout_preds[crop_mask]
+        crop_mae = float(mean_absolute_error(actual, predicted))
+        crop_rmse = float(root_mean_squared_error(actual, predicted))
+        per_crop[str(crop_name)] = {
+            "n": n_crop,
+            "mae": round(crop_mae, 6),
+            "rmse": round(crop_rmse, 6),
+            "residual_q10": round(float(np.quantile(crop_residuals, 0.1)), 6),
+            "residual_q90": round(float(np.quantile(crop_residuals, 0.9)), 6),
+        }
+
+    overall_mae = float(mean_absolute_error(y_test, heldout_preds))
+    overall_rmse = float(root_mean_squared_error(y_test, heldout_preds))
+    overall = {
+        "n": int(residuals.size),
+        "mae": round(overall_mae, 6),
+        "rmse": round(overall_rmse, 6),
+        "residual_q10": round(float(np.quantile(residuals, 0.1)), 6),
+        "residual_q90": round(float(np.quantile(residuals, 0.9)), 6),
+    }
+
+    candidates = {}
+    for item in comparison_results:
+        candidates[item["Model"].lower().replace(" ", "_")] = {
+            "mae": item["MAE"],
+            "rmse": item["RMSE"],
+            "r2": item["R2 Score"],
+        }
+
+    processed_target = processed_path if processed_path is not None else DEFAULT_PROCESSED_PATH
+    processed_name = os.path.basename(processed_target)
+    processed_hash = hashlib.sha256(open(processed_target, "rb").read()).hexdigest()
+    uncertainty = {
+        "method": "holdout_residual_quantiles",
+        "level": 0.8,
+        "quantiles": [0.1, 0.9],
+        "unit": "t/ha",
+        "per_crop": per_crop,
+        "insufficient_data_crops": sorted(insufficient),
+        "overall": overall,
+    }
+
+    metadata = {
+        "model_version": model_version,
+        "algorithm": estimator_name,
+        "trained_at_utc": datetime.now(timezone.utc).isoformat(),
+        "random_state": 42,
+        "library_versions": {
+            "python": platform.python_version(),
+            "scikit-learn": sklearn.__version__,
+            "xgboost": xgboost.__version__,
+            "pandas": pd.__version__,
+            "joblib": joblib.__version__,
+            "numpy": np.__version__,
+        },
+        "data": {
+            "file_name": processed_name,
+            "sha256": processed_hash,
+            "rows_total": int(len(df)),
+            "rows_train": n_train,
+            "rows_test": n_test,
+            "year_min": None,
+            "year_max": None,
+            "crops": sorted(df["crop"].dropna().unique().tolist()),
+            "n_states": int(df["state"].nunique()),
+        },
+        "split": {"type": "random", "test_fraction": 0.2},
+        "features": [
+            "state", "district", "crop", "season",
+            "area_ha", "temperature_c", "rainfall_mm",
+        ],
+        "target": "yield_tons_per_ha",
+        "metrics_overall": {
+            "mae": round(float(mean_absolute_error(y_test, heldout_preds)), 6),
+            "rmse": round(float(root_mean_squared_error(y_test, heldout_preds)), 6),
+            "r2": round(float(r2_score(y_test, heldout_preds)), 6),
+        },
+        "candidates": candidates,
+        "uncertainty": uncertainty,
+        "caveats": [
+            "Random split can overstate performance.",
+            "Temperature is a seasonal/state approximation, not observed IMD temperature.",
+            "Rainfall is district normals, not season rainfall.",
+            "Data ends 2015.",
+        ],
+    }
+
+    metadata_path = os.path.join(model_dir, "model_metadata.json")
+    with open(metadata_path, "w", encoding="utf-8") as f:
+        json.dump(metadata, f, indent=2, sort_keys=True)
+
+    print(f"\nSaved model comparison report to {comparison_path}")
     print(f"Saved best model ({best_model_name}, R²={best_r2:.4f}) to {model_path}")
+    print(f"Saved model metadata to {metadata_path}")
 
 
 if __name__ == "__main__":

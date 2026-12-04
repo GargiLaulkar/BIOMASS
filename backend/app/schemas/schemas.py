@@ -1,7 +1,7 @@
 import re
 from pydantic import BaseModel, EmailStr, Field, field_validator
 from datetime import date, datetime
-from typing import List, Optional
+from typing import List, Optional, Literal
 
 # --- Authentication ---
 class UserRegister(BaseModel):
@@ -18,6 +18,7 @@ class Token(BaseModel):
     access_token: str
     token_type: str
     role: str
+    name: Optional[str] = None
 
 class TokenData(BaseModel):
     email: Optional[str] = None
@@ -29,6 +30,7 @@ class UserResponse(BaseModel):
     name: str
     email: EmailStr
     role: str
+    phone: Optional[str] = None
     created_at: datetime
 
     class Config:
@@ -150,14 +152,30 @@ class BiomassPredictionRequest(BaseModel):
     cultivated_area: float = Field(..., gt=0)
     expected_harvest_date: date
 
+# DATA-01
+class InputsUsed(BaseModel):
+    temperature_c: float
+    rainfall_mm: float
+    source: Literal["district_normal", "default_fallback"]
+    note: str
+
+# DATA-02/03
+class Uncertainty(BaseModel):
+    method: Literal["holdout_residual_quantiles"]
+    lower: float
+    upper: float
+    note: str
+
 class BiomassPredictionResponse(BaseModel):
     id: int
     farm_id: int
     biomass_quantity: float
     availability_start: date
     availability_end: date
-    confidence: float
+    confidence: Optional[float] = None
     model_version: str
+    inputs_used: Optional[InputsUsed] = None
+    uncertainty: Optional[Uncertainty] = None
 
     class Config:
         from_attributes = True
@@ -257,3 +275,80 @@ class StrictResetPasswordRequest(ResetPasswordRequest):
     @classmethod
     def check_new_password(cls, v: str) -> str:
         return validate_password_complexity(v)
+
+
+# --- Procurement Request Applications & Slot Booking ---
+class ProcurementApplicationCreate(BaseModel):
+    demand_id: int
+    farm_id: int
+    offered_quantity: float = Field(..., gt=0)
+    farmer_contact: Optional[str] = Field(None, max_length=120)
+    notes: Optional[str] = Field(None, max_length=300)
+
+
+class ProcurementApplicationResponse(BaseModel):
+    id: int
+    demand_id: int
+    farm_id: int
+    farmer_id: int
+    offered_quantity: float
+    farmer_contact: Optional[str] = None
+    notes: Optional[str] = None
+    status: str
+    created_at: datetime
+    updated_at: datetime
+    company_name: Optional[str] = None
+    buyer_id: Optional[int] = None
+    biomass_type: Optional[str] = None
+    offered_price: Optional[float] = None
+    required_quantity: Optional[float] = None
+    farmer_name: Optional[str] = None
+    farm_name: Optional[str] = None
+    district: Optional[str] = None
+    state: Optional[str] = None
+    crop_name: Optional[str] = None
+
+    class Config:
+        from_attributes = True
+
+
+class ProcurementSlotCreate(BaseModel):
+    buyer_id: Optional[int] = None
+    demand_id: Optional[int] = None
+    application_id: Optional[int] = None
+    farm_id: Optional[int] = None
+    slot_date: date
+    time_window: str = Field(..., min_length=3, max_length=60)
+    quantity_tonnes: float = Field(..., gt=0)
+    location_note: Optional[str] = Field(None, max_length=200)
+
+
+class ProcurementSlotBook(BaseModel):
+    farm_id: int
+
+
+class ProcurementSlotResponse(BaseModel):
+    id: int
+    buyer_id: int
+    demand_id: Optional[int] = None
+    application_id: Optional[int] = None
+    farm_id: Optional[int] = None
+    booked_by_user_id: int
+    booked_by_role: str
+    slot_date: date
+    time_window: str
+    quantity_tonnes: float
+    location_note: Optional[str] = None
+    status: str
+    created_at: datetime
+    company_name: Optional[str] = None
+    biomass_type: Optional[str] = None
+    farmer_name: Optional[str] = None
+    farmer_contact: Optional[str] = None
+    farm_name: Optional[str] = None
+    farm_district: Optional[str] = None
+    farm_state: Optional[str] = None
+    crop_name: Optional[str] = None
+
+    class Config:
+        from_attributes = True

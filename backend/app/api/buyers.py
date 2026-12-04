@@ -51,10 +51,16 @@ def create_buyer_profile(buyer_in: BuyerCreate, current_user: User = Depends(get
     db.refresh(db_buyer)
     return db_buyer
 
-@router.get("/api/buyers/me", response_model=BuyerResponse)
-def get_my_buyer_profile(current_user: User = Depends(get_current_buyer), db: Session = Depends(get_db)):
+@router.get("/api/buyers/me", response_model=Optional[BuyerResponse])
+def get_my_buyer_profile(
+    allow_empty: bool = False,
+    current_user: User = Depends(get_current_buyer),
+    db: Session = Depends(get_db),
+):
     buyer = db.query(Buyer).filter(Buyer.user_id == current_user.id).first()
     if not buyer:
+        if allow_empty:
+            return None
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Buyer profile not found for this account"

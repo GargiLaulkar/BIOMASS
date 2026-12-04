@@ -70,6 +70,7 @@ def validate_crop_data(df: pd.DataFrame, ref_path: Optional[str] = None) -> Dict
         "null_rates": (df.isnull().mean() * 100).round(2).to_dict(),
         "duplicate_count": 0,
         "invalid_year_count": 0,
+        "invalid_processed_year_count": 0,
         "invalid_geography_count": 0,
         "invalid_crop_count": 0,
         "impossible_value_count": 0,
@@ -119,6 +120,32 @@ def validate_crop_data(df: pd.DataFrame, ref_path: Optional[str] = None) -> Dict
                 "check": "invalid_date_year",
                 "reason": f"Crop_Year {row.get('Crop_Year')} outside valid range [1950, 2030]",
                 "record": {"Crop_Year": row.get("Crop_Year"), "District": row.get("District_Name")}
+            })
+
+    if "year" in df.columns:
+        year_values = df["year"]
+        integer_dtype = pd.api.types.is_integer_dtype(year_values.dtype)
+        if integer_dtype:
+            invalid_processed_years = (
+                year_values.isna()
+                | ~year_values.between(1997, 2015, inclusive="both").fillna(False)
+            )
+        else:
+            invalid_processed_years = pd.Series(True, index=df.index)
+        summary["invalid_processed_year_count"] = int(invalid_processed_years.sum())
+        for idx, row in df.loc[invalid_processed_years].head(100).iterrows():
+            year_value = row["year"]
+            if not integer_dtype:
+                reason = "year must use an integer dtype"
+            elif pd.isna(year_value):
+                reason = "year cannot be null"
+            else:
+                reason = f"year {year_value} outside valid range [1997, 2015]"
+            failures.append({
+                "index": idx,
+                "check": "invalid_processed_year",
+                "reason": reason,
+                "record": {"year": year_value}
             })
 
     # 4. Geography Validation

@@ -1,135 +1,78 @@
 import React from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useTranslation } from 'react-i18next';
 import {
-  Tractor, Factory, LayoutDashboard, MapPin, Sparkles, BarChart3,
-  Users, ShoppingCart, Leaf, LogOut, ChevronRight, ArrowRightLeft, User
+  LayoutDashboard,
+  MapPin,
+  Sparkles,
+  BarChart3,
+  Users,
+  ShoppingCart,
+  Leaf,
+  LogOut,
+  CalendarClock,
+  ClipboardList,
 } from 'lucide-react';
 
-/* ─── Sidebar navigation items per role ─── */
 const FARMER_NAV = [
-  { id: 'overview',    icon: LayoutDashboard, label: 'Dashboard Overview' },
-  { id: 'portfolio',   icon: Leaf,            label: 'Farm Portfolio' },
-  { id: 'prediction',  icon: Sparkles,        label: 'AI Biomass Forecast' },
-  { id: 'gis',         icon: MapPin,          label: 'GIS Logistics Map' },
-  { id: 'analytics',   icon: BarChart3,       label: 'Biomass Analytics' },
-  { id: 'matches',     icon: Users,           label: 'Buyer Matches' },
+  { id: 'overview', path: '/farmer/overview', icon: LayoutDashboard, labelKey: 'overview', fallback: 'Dashboard Overview' },
+  { id: 'portfolio', path: '/farmer/portfolio', icon: Leaf, labelKey: 'portfolio', fallback: 'Farm Portfolio' },
+  { id: 'prediction', path: '/farmer/estimate', icon: Sparkles, labelKey: 'prediction', fallback: 'Biomass Estimate' },
+  { id: 'requests', path: '/farmer/requests', icon: ClipboardList, labelKey: 'farmer.nav.requests', fallback: 'Requests & Slots' },
+  { id: 'gis', path: '/farmer/gis', icon: MapPin, labelKey: 'gis', fallback: 'GIS Logistics Map' },
+  { id: 'analytics', path: '/farmer/analytics', icon: BarChart3, labelKey: 'analytics', fallback: 'Biomass Analytics' },
+  { id: 'matches', path: '/farmer/matches', icon: Users, labelKey: 'matches', fallback: 'Buyer Matches' },
 ];
 
 const BUYER_NAV = [
-  { id: 'overview',    icon: LayoutDashboard, label: 'Dashboard Overview' },
-  { id: 'demands',     icon: ShoppingCart,    label: 'My Demands' },
-  { id: 'matches',     icon: Sparkles,        label: 'Farm Matches' },
-  { id: 'gis',         icon: MapPin,          label: 'GIS Supplier Map' },
-  { id: 'analytics',   icon: BarChart3,       label: 'Market Analytics' },
+  { id: 'overview', path: '/buyer/overview', icon: LayoutDashboard, labelKey: 'overview', fallback: 'Dashboard Overview' },
+  { id: 'demands', path: '/buyer/demands', icon: ShoppingCart, labelKey: 'buyer.nav.requests', fallback: 'Procurement Requests' },
+  { id: 'slots', path: '/buyer/slots', icon: CalendarClock, labelKey: 'buyer.nav.slots', fallback: 'Procurement Slots' },
+  { id: 'matches', path: '/buyer/farms', icon: Users, labelKey: 'buyer.nav.nearbyFarmers', fallback: 'Nearby Farmers' },
+  { id: 'gis', path: '/buyer/gis', icon: MapPin, labelKey: 'gis', fallback: 'GIS Supplier Map' },
+  { id: 'analytics', path: '/buyer/analytics', icon: BarChart3, labelKey: 'analytics', fallback: 'Market Analytics' },
 ];
 
-export default function Sidebar({ activeSection, setActiveSection, sidebarOpen, setSidebarOpen }) {
-  const { user, role, logout, login } = useAuth();
+export default function Sidebar() {
+  const { user, role, logout } = useAuth();
   const { t } = useTranslation();
-
-  const navItems = role === 'farmer' ? FARMER_NAV : BUYER_NAV;
-
-  const handleDemoSwitch = async (targetRole) => {
-    try {
-      await login(targetRole === 'farmer' ? 'farmer@bioplan.com' : 'buyer@bioplan.com', 'password123');
-    } catch {
-      await login(targetRole === 'farmer' ? 'testfarmer@bioplan.com' : 'buyer_user@bioplan.com', 'password123');
-    }
-  };
+  const location = useLocation();
+  const navigate = useNavigate();
 
   const isFarmer = role === 'farmer';
+  const navItems = isFarmer ? FARMER_NAV : BUYER_NAV;
+  const displayName = user?.name || (isFarmer ? t('farmerAccount') : t('buyerAccount'));
 
   return (
-    <>
-      {/* Mobile backdrop overlay */}
-      {sidebarOpen && (
-        <div
-          className="sidebar-backdrop"
-          onClick={() => setSidebarOpen(false)}
-        />
-      )}
-
-      <aside className={`sidebar ${sidebarOpen ? 'sidebar--open' : ''}`}>
-        {/* ── Brand / Logo ─────────────────────────────── */}
-        <div className="sidebar-brand">
-          <div className="sidebar-logo">
-            <Tractor size={22} color="#fff" />
-          </div>
-          <div className="sidebar-brand-text">
-            <span className="sidebar-brand-name">
-              BioPlan<span className="sidebar-brand-accent">.AI</span>
-            </span>
-            <span className="sidebar-brand-sub">{t('tagline')}</span>
-          </div>
-        </div>
-
-        {/* ── Role pill ─────────────────────────────────── */}
-        <div className="sidebar-role-pill" data-role={role}>
-          {isFarmer ? <Tractor size={14} /> : <Factory size={14} />}
-          <span>{isFarmer ? 'Farmer Portal' : 'Buyer Portal'}</span>
-        </div>
-
-        {/* ── Navigation ────────────────────────────────── */}
-        <nav className="sidebar-nav">
-          <div className="sidebar-nav-label">{t('navigation', 'Navigation')}</div>
-          {navItems.map(({ id, icon: Icon, label }) => {
-            const active = activeSection === id;
-            return (
-              <button
-                key={id}
-                className={`sidebar-nav-item ${active ? 'sidebar-nav-item--active' : ''}`}
-                onClick={() => { 
-                  setActiveSection(id); 
-                  if (window.innerWidth < 768) {
-                    setSidebarOpen(false);
-                  }
-                }}
-              >
-                <Icon size={18} />
-                <span>{t(id, label)}</span>
-                {active && <ChevronRight size={14} className="sidebar-nav-chevron" />}
-              </button>
-            );
-          })}
-        </nav>
-
-        {/* ── Quick switch ──────────────────────────────── */}
-        <div className="sidebar-switch">
-          <div className="sidebar-nav-label">{t('demo', 'Demo')}</div>
-          <button
-            className="sidebar-switch-btn"
-            onClick={() => handleDemoSwitch(isFarmer ? 'buyer' : 'farmer')}
-          >
-            <ArrowRightLeft size={15} />
-            <span>{t('switchTo', { role: isFarmer ? t('buyer') : t('farmer') })}</span>
-          </button>
-        </div>
-
-        {/* ── User profile ──────────────────────────────── */}
-        <div className="sidebar-footer">
-          <div className="sidebar-user">
-            <div className="sidebar-avatar">
-              <User size={16} />
-            </div>
-            <div className="sidebar-user-info">
-              <span className="sidebar-user-email">{user?.email}</span>
-              <span className="sidebar-user-role">{isFarmer ? t('farmerAccount', 'Farmer account') : t('buyerAccount', 'Buyer account')}</span>
-            </div>
-          </div>
-          <button
-            type="button"
-            className="sidebar-logout"
-            onClick={(e) => {
-              e.preventDefault();
-              logout();
-            }}
-            title="Sign out"
-          >
-            <LogOut size={16} />
-          </button>
-        </div>
-      </aside>
-    </>
+    <aside className="sidebar" aria-label={t('shell.sidebarLabel')}>
+      <nav className="sidebar-nav">
+        {navItems.map(({ id, path, icon: Icon, labelKey, fallback }) => {
+          const active = location.pathname === path;
+          return (
+            <button
+              key={id}
+              type="button"
+              className={`sidebar-nav-item ${active ? 'sidebar-nav-item--active' : ''}`}
+              aria-current={active ? 'page' : undefined}
+              onClick={() => navigate(path)}
+            >
+              <Icon size={18} aria-hidden="true" />
+              <span>{t(labelKey, fallback)}</span>
+            </button>
+          );
+        })}
+      </nav>
+      <div className="sidebar-footer">
+        <span className="sidebar-user-email">{displayName}</span>
+        <span className="sidebar-user-role">
+          {isFarmer ? t('farmerAccount', 'Farmer account') : t('buyerAccount', 'Buyer account')}
+        </span>
+        <button type="button" className="sidebar-logout" onClick={logout} title={t('shell.logout')}>
+          <LogOut size={16} aria-hidden="true" />
+          <span>{t('shell.logout')}</span>
+        </button>
+      </div>
+    </aside>
   );
 }

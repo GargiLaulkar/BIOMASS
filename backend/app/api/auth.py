@@ -28,6 +28,7 @@ from backend.app.auth_utils import (
     create_password_reset_token,
     verify_password_reset_token,
     invalidate_password_reset_token,
+    get_current_user,
 )
 
 logger = logging.getLogger(__name__)
@@ -156,7 +157,8 @@ def login(request: Request, login_in: UserLogin, db: Session = Depends(get_db)):
     return Token(
         access_token=access_token,
         token_type="bearer",
-        role=user.role
+        role=user.role,
+        name=user.name
     )
 
 # --- SEC-05: Dedicated Role-Separated Auth Endpoints ---
@@ -175,7 +177,8 @@ def farmer_register(request: Request, user_in: FarmerRegisterRequest, db: Sessio
         name=user_in.name,
         email=user_in.email,
         password_hash=get_password_hash(user_in.password),
-        role="farmer"
+        role="farmer",
+        phone=user_in.phone
     )
     db.add(db_user)
     db.commit()
@@ -201,7 +204,8 @@ def farmer_login(request: Request, login_in: RoleLoginRequest, db: Session = Dep
     return Token(
         access_token=access_token,
         token_type="bearer",
-        role=user.role
+        role=user.role,
+        name=user.name
     )
 
 @router.post("/buyer/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
@@ -218,7 +222,8 @@ def buyer_register(request: Request, user_in: BuyerRegisterRequest, db: Session 
         name=user_in.name,
         email=user_in.email,
         password_hash=get_password_hash(user_in.password),
-        role="buyer"
+        role="buyer",
+        phone=user_in.phone
     )
     db.add(db_user)
     db.commit()
@@ -244,7 +249,8 @@ def buyer_login(request: Request, login_in: RoleLoginRequest, db: Session = Depe
     return Token(
         access_token=access_token,
         token_type="bearer",
-        role=user.role
+        role=user.role,
+        name=user.name
     )
 
 @router.post("/forgot-password", response_model=ForgotPasswordResponse)
@@ -305,6 +311,11 @@ def reset_password(request: Request, reset_in: StrictResetPasswordRequest, db: S
     return ForgotPasswordResponse(
         message="Password has been reset successfully. You can now log in with your new password."
     )
+
+@router.get("/me", response_model=UserResponse)
+def get_me(current_user: User = Depends(get_current_user)):
+    return current_user
+
 
 # FastAPI OAuth2PasswordBearer compatibility login endpoint (Form-based)
 @router.post("/login-form-compat", include_in_schema=False)

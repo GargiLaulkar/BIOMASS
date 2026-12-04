@@ -122,3 +122,17 @@ ml/data/
         ├── district_wise_rainfall_normal.csv<- 641 IMD district rainfall normals
         └── manifest.json                   <- Source URLs, citation, and schema manifest
 ```
+
+---
+
+## DATA-01 weather inputs in the database
+
+The repository IMD district rainfall normals are loaded by `ml/data_ingestion/load_weather_db.py` into `WeatherData`. Rainfall values are district climatological normals, not forecasts or observed weather.
+
+Temperature values use the same seasonal/state climatological approximation as training feature engineering: a seasonal baseline plus a state thermal offset. The loader and prediction lookup both use the repository state/district reconciliation.
+
+Predictions expose the exact `temperature_c`, `rainfall_mm`, `source`, and `note` values passed to the yield model. District matches use `source="district_normal"`; missing district data uses explicit `25.0 C` and `500.0 mm` named fallbacks with `source="default_fallback"` and a warning log. Loading IMD district normals via `load_weather_db.py` yields 3,180 rows across 636 districts (skipping 5 unmatched rows), leaving 233 of 651 raw processed `(state, district)` pairs (231 of 649 after reconciliation) without a `WeatherData` row.
+
+# DATA-04A & DATA-06
+
+The processed dataset (`ml/data/processed/crop_yield_weather_processed.csv`, 48,214 rows) now keeps the source year as its final `year` column (1997–2015); `year` is not used as a model feature. Random-split vs. temporal-split (train `<=2010`, test `2011–2015`) evaluation results and per-crop metrics reside in `ml/evaluation/model_comparison.md`, `ml/evaluation/per_crop_metrics.md`, `ml/evaluation/temporal_metrics.json`, and `ml/evaluation/yield_plausibility.md` (which flags Cotton's yield units as suspect and notes no verified external crop-yield reference was found). The legacy synthetic dataset `ml/data/crop_yield_generated.csv` was removed under Decision D-04 (`DATA-06`) and is not used for training.

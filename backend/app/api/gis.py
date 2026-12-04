@@ -22,6 +22,8 @@ class NearbyBuyerResponse(BaseModel):
 class NearbyFarmResponse(BaseModel):
     farm: FarmResponse
     distance_km: float
+    farmer_name: Optional[str] = None
+    farmer_contact: Optional[str] = None
 
     class Config:
         from_attributes = True
@@ -98,9 +100,12 @@ def get_nearby_farms(
 
     results = []
     for farm, dist in nearby_query:
+        owner = farm.farmer
         results.append(NearbyFarmResponse(
             farm=FarmResponse.model_validate(farm),
-            distance_km=round(float(dist), 2)
+            distance_km=round(float(dist), 2),
+            farmer_name=owner.name if owner else None,
+            farmer_contact=(owner.phone if owner and owner.phone else None),
         ))
 
     return results

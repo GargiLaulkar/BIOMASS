@@ -25,10 +25,15 @@ def seed_database():
         # 1. Seed Crops
         print("Seeding crops...")
         crops_data = [
+            # Source: SSS-NIBE (MNRE) National Biomass Atlas crop-residue ratios, https://nibe.res.in/english/pdf/Crops-CRR-and-CV.xlsx, file accessed 2026-12-04 (publication year not stated in the fetched file; Rice Straw CRR = 1.5); recovery_factor is Project assumption (not sourced)
             {"crop_name": "Rice (Paddy)", "residue_ratio": 1.5, "recovery_factor": 0.5},
+            # Source: SSS-NIBE (MNRE) National Biomass Atlas crop-residue ratios, https://nibe.res.in/english/pdf/Crops-CRR-and-CV.xlsx, file accessed 2026-12-04 (publication year not stated in the fetched file; Wheat Stalks CRR = 1.5); recovery_factor is Project assumption (not sourced)
             {"crop_name": "Wheat", "residue_ratio": 1.5, "recovery_factor": 0.3},
+            # Project assumption (not sourced): residue_ratio (published SSS-NIBE (MNRE) National Biomass Atlas crop-residue ratios, file accessed 2026-12-04, publication year not stated in the fetched file, differs: Bagasse 0.33, Tops/Leaves 0.05) and recovery_factor
             {"crop_name": "Sugarcane", "residue_ratio": 0.2, "recovery_factor": 0.8},
+            # Project assumption (not sourced): residue_ratio (published SSS-NIBE (MNRE) National Biomass Atlas crop-residue ratios, file accessed 2026-12-04, publication year not stated in the fetched file, differs: Stalks 3.8) and recovery_factor
             {"crop_name": "Cotton", "residue_ratio": 2.75, "recovery_factor": 0.8},
+            # Project assumption (not sourced): residue_ratio (published SSS-NIBE (MNRE) National Biomass Atlas crop-residue ratios, file accessed 2026-12-04, publication year not stated in the fetched file, differs: Stalks 2.0, Cobs 0.3, Leaves 0.12) and recovery_factor
             {"crop_name": "Maize", "residue_ratio": 1.5, "recovery_factor": 0.4}
         ]
         
@@ -90,6 +95,7 @@ def seed_database():
         if farmer:
             existing_farm = db.query(Farm).filter(Farm.farmer_id == farmer.id).first()
             if not existing_farm:
+                # Project assumption (not sourced): synthetic development farm fixture
                 farm = Farm(
                     farmer_id=farmer.id,
                     farm_name="Golden Wheat Farm",
@@ -120,6 +126,7 @@ def seed_database():
         print("Seeding buyers and demands...")
         # We will seed 8-12 buyers located at varying distances around Ludhiana (30.9002, 75.8572)
         # 0.01 degrees is roughly 1.1 km
+        # Project assumption (not sourced): synthetic development buyer and demand fixtures around Ludhiana
         buyers_data = [
             {
                 "company_name": "Ludhiana Bio-Energy Ltd",

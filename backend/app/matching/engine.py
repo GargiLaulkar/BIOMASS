@@ -9,9 +9,13 @@ from backend.app.logistics.cost import calculate_transport_cost
 from backend.app.pricing.estimate import estimate_price
 
 # Match score weights (must sum to 1.0)
+# Design choice (not calibrated): matching distance weight (0.30)
 WEIGHT_DISTANCE = 0.3
+# Design choice (not calibrated): matching quantity-coverage weight (0.20)
 WEIGHT_QUANTITY = 0.2
+# Design choice (not calibrated): matching price weight (0.30)
 WEIGHT_PRICE = 0.3
+# Design choice (not calibrated): matching transport-cost weight (0.20)
 WEIGHT_TRANSPORT = 0.2
 
 def compute_match_score(distance_km: float, farm_qty: float, buyer_qty: float, offered_price: float, estimated_price: float, transport_cost: float) -> float:
@@ -19,6 +23,7 @@ def compute_match_score(distance_km: float, farm_qty: float, buyer_qty: float, o
     Computes a normalized matching score from 0.0 to 100.0 based on distance, quantity, price, and transport cost.
     """
     # 1. Distance Score (closer is better, max range 100km)
+    # Design choice (not calibrated): maximum search and distance-score normalisation radius (100.0 km)
     max_radius = 100.0
     dist_score = max(0.0, 1.0 - (distance_km / max_radius))
     
@@ -26,14 +31,17 @@ def compute_match_score(distance_km: float, farm_qty: float, buyer_qty: float, o
     if buyer_qty >= farm_qty:
         qty_score = 1.0
     else:
+        # Design choice (not calibrated): denominator floor (0.1 t) to avoid zero-division in quantity score
         qty_score = buyer_qty / max(0.1, farm_qty)
         
     # 3. Price Score (how does their price compare to the estimated market price?)
+    # Design choice (not calibrated): denominator floor (1.0 INR/t) and 1.5 upper cap on price score
     price_score = offered_price / max(1.0, estimated_price)
     price_score = min(1.5, price_score) # Cap at 1.5 for outliers
     
     # 4. Transport Cost Score (lower transport cost is better)
     # Assume max reasonable transport cost is 500 per ton (e.g. 100km * 5)
+    # Design choice (not calibrated): transport-score reference ceiling (500.0 INR per tonne)
     max_reasonable_transport = 500.0 * farm_qty
     if max_reasonable_transport <= 0:
         trans_score = 1.0
@@ -48,8 +56,10 @@ def compute_match_score(distance_km: float, farm_qty: float, buyer_qty: float, o
         (trans_score * WEIGHT_TRANSPORT)
     ) * 100.0
     
+    # Design choice (not calibrated): normalise match score to 0-100 and round to 1 decimal place
     return round(weighted_score, 1)
 
+# Design choice (not calibrated): default 100.0 km matching radius
 def run_matching_engine(farm_id: int, db: Session, max_radius_km: float = 100.0) -> dict:
     """
     Finds and ranks compatible buyers for a farm, computes financial metrics,
@@ -74,6 +84,7 @@ def run_matching_engine(farm_id: int, db: Session, max_radius_km: float = 100.0)
             
         crop = farm_crop.crop
         # Dummy yield of 4.0 tons/ha for fallback matching
+        # Project assumption (not sourced): fallback yield (4.0 t/ha) when no ML prediction exists
         approx_yield = 4.0
         biomass_qty = approx_yield * farm_crop.cultivated_area * crop.residue_ratio * crop.recovery_factor
         crop_name = crop.crop_name
@@ -139,6 +150,7 @@ def run_matching_engine(farm_id: int, db: Session, max_radius_km: float = 100.0)
             farm_id=farm_id,
             buyer_id=buyer.id,
             biomass_quantity=biomass_qty,
+            # Design choice (not calibrated): round persisted match distance to 2 decimal places
             distance_km=round(dist, 2),
             estimated_transport_cost=transport_cost,
             estimated_price=offered_price,
@@ -153,6 +165,7 @@ def run_matching_engine(farm_id: int, db: Session, max_radius_km: float = 100.0)
             "id": db_match.id,
             "farm_id": farm_id,
             "buyer_id": buyer.id,
+            # Design choice (not calibrated): round returned match biomass quantity to 2 decimal places
             "biomass_quantity": round(biomass_qty, 2),
             "distance_km": round(dist, 2),
             "estimated_transport_cost": transport_cost,

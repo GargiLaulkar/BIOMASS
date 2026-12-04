@@ -5,6 +5,7 @@ from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.exceptions import HTTPException as FastAPIHTTPException
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from sqlalchemy import text
 from dotenv import load_dotenv
 
 # Import database engine to initialize tables on startup
@@ -15,7 +16,7 @@ from database.models import Base
 # If JWT_SECRET is missing, too short, or equals the known insecure default,
 # it raises RuntimeError immediately — preventing the app from serving requests
 # with an unsafe signing key.
-from backend.app.api import auth, crops, farms, buyers, gis, matching, predictions
+from backend.app.api import auth, crops, farms, buyers, gis, matching, predictions, procurement
 
 load_dotenv()
 logger = logging.getLogger(__name__)
@@ -23,6 +24,11 @@ logger = logging.getLogger(__name__)
 # Initialize database tables on startup
 print("Initializing database schema...")
 Base.metadata.create_all(bind=engine)
+if engine.dialect.name == "sqlite":
+    with engine.begin() as conn:
+        cols = [row[1] for row in conn.execute(text("PRAGMA table_info(users)")).fetchall()]
+        if "phone" not in cols:
+            conn.execute(text("ALTER TABLE users ADD COLUMN phone VARCHAR"))
 
 app = FastAPI(
     title="BioPlan AI API",
@@ -87,6 +93,7 @@ app.include_router(buyers.router)
 app.include_router(gis.router)
 app.include_router(matching.router)
 app.include_router(predictions.router)
+app.include_router(procurement.router)
 
 @app.get("/")
 def read_root():

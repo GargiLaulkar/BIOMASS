@@ -2,6 +2,7 @@ from sqlalchemy.orm import Session
 from database.models import Crop, BuyerDemand, FarmCrop, Farm, BiomassPrediction
 
 # Base market prices (INR per ton)
+# Project assumption (not sourced): indicative crop residue base prices in INR per tonne
 BASE_PRICES = {
     "Rice (Paddy)": 2800.0,
     "Wheat": 2400.0,
@@ -14,6 +15,7 @@ def estimate_price(biomass_type: str, db: Session) -> float:
     """
     Estimates market price for a biomass type adjusted by supply/demand ratio in the system.
     """
+    # Project assumption (not sourced): fallback base price (2000.0 INR/t) for unrecognised crops
     base_price = BASE_PRICES.get(biomass_type, 2000.0)
     
     # 1. Total active demand
@@ -39,6 +41,7 @@ def estimate_price(biomass_type: str, db: Session) -> float:
         for fc in farm_crops:
             crop = fc.crop
             # Assume a baseline yield of 4.0 tons/ha for supply ratio purposes
+            # Project assumption (not sourced): fallback yield (4.0 t/ha) when no ML prediction exists
             approx_yield = 4.0
             approx_biomass = approx_yield * fc.cultivated_area * crop.residue_ratio * crop.recovery_factor
             total_supply += approx_biomass
@@ -51,6 +54,7 @@ def estimate_price(biomass_type: str, db: Session) -> float:
     
     # Price adjustment based on ratio
     adjustment = 0.0
+    # Design choice (not calibrated): demand/supply deadband (>1.2 / <0.8), 10% slope, and ±20% adjustment cap
     if ratio > 1.2:
         # High demand: increase price by 10% per ratio unit above 1.0 (max +20%)
         adjustment = min(0.20, (ratio - 1.0) * 0.10)
@@ -59,4 +63,5 @@ def estimate_price(biomass_type: str, db: Session) -> float:
         adjustment = -min(0.20, (1.0 - ratio) * 0.10)
         
     estimated_price = base_price * (1.0 + adjustment)
+    # Design choice (not calibrated): round estimated price to 2 decimal places
     return round(estimated_price, 2)

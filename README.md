@@ -90,28 +90,19 @@ Prerequisites: Python 3.10+ and Node.js 20+ are recommended.
 
    Before exposing the API outside local development, generate a fresh `JWT_SECRET`, set `APP_ENV=production`, restrict `CORS_ALLOWED_ORIGINS`, and use a managed database.
 
-3. Seed local crops and (optionally, for local development) sample farmer/buyer accounts, farms, and demands.
+3. Seed the 5 crop catalogue rows into the database (and load IMD district rainfall normals with `py -3 ml/data_ingestion/load_weather_db.py`). User accounts are created through the registration pages (`/farmer/register` and `/buyer/register`); no default demo accounts or pre-seeded farms are created for normal startup.
 
-   > **Important:** `database/seed/seed.py` does **not** call `load_dotenv()`. When running `seed.py` directly, you must export `APP_ENV=development` and `SEED_DEV_PASSWORD` in your shell environment; otherwise `seed.py` seeds only the 5 crops and skips all demo user accounts, farms, and buyer records. Never commit or hardcode a real password.
+   > **Note:** `database/seed/seed.py` does **not** call `load_dotenv()`. Running `seed.py` without `SEED_DEV_PASSWORD` seeds only the 5 crops (`Rice (Paddy)`, `Wheat`, `Sugarcane`, `Cotton`, `Maize`) and skips sample user accounts, farms, and buyers. Sample development data is created **only** when both `APP_ENV=development` and `SEED_DEV_PASSWORD` are explicitly set in your shell environment. Never commit or hardcode a real password.
 
    **Linux / macOS (bash):**
    ```bash
-   APP_ENV=development SEED_DEV_PASSWORD="<your-dev-password>" python3 database/seed/seed.py
+   python3 database/seed/seed.py
    ```
 
    **Windows (PowerShell):**
    ```powershell
-   $env:APP_ENV = "development"
-   $env:SEED_DEV_PASSWORD = "<your-dev-password>"
-   .\.venv\Scripts\python.exe database/seed/seed.py
+   py -3 database\seed\seed.py
    ```
-
-   When seeded with `APP_ENV=development` and `SEED_DEV_PASSWORD` set, the development accounts use the password you supplied in `SEED_DEV_PASSWORD`:
-
-   | Role | Email | Password |
-   | --- | --- | --- |
-   | Farmer | `farmer@bioplan.com` | Value of `SEED_DEV_PASSWORD` |
-   | Buyer | `buyer@bioplan.com`, `buyer1@bioplan.com`..`buyer8@bioplan.com` | Value of `SEED_DEV_PASSWORD` |
 
 4. Start the API from the repository root.
 
@@ -135,8 +126,8 @@ Prerequisites: Python 3.10+ and Node.js 20+ are recommended.
 
 ## Typical workflow
 
-1. Log in as a farmer and create a farm (or use the seeded farm).
-2. Run a biomass prediction for its crop and harvest date.
+1. Register through `/farmer/register`, log in through `/farmer/login`, and create a farm.
+2. Run a biomass estimate for its crop and harvest date.
 3. Inspect nearby buyers and ranked buyer recommendations.
 4. Log in as a buyer to create a facility profile and post a procurement demand.
 5. Use the map and buyer dashboard to inspect nearby farm supply.
@@ -206,7 +197,7 @@ The production yield dataset joins:
 - DES district/season crop production statistics (1997–2015), with yield derived as production divided by area.
 - IMD district rainfall normals, selected by agricultural season.
 
-After validation, crop filtering, district reconciliation, missing-value handling, and agronomic outlier filtering, the included processed dataset contains **48,214 records** across five target crops and **33 states/UTs**. Its eight columns are `state`, `district`, `crop`, `season`, `area_ha`, `temperature_c`, `rainfall_mm`, and `yield_tons_per_ha`.
+After validation, crop filtering, district reconciliation, missing-value handling, and agronomic outlier filtering, the included processed dataset contains **48,214 records** across five target crops and **33 states/UTs**. Its nine columns are `state`, `district`, `crop`, `season`, `area_ha`, `temperature_c`, `rainfall_mm`, `yield_tons_per_ha`, and `year` (`1997`–`2015`, preserved for temporal evaluation and not used as a model feature).
 
 To regenerate the processed data:
 
@@ -220,7 +211,7 @@ To train and compare Linear Regression, Random Forest, and XGBoost models, then 
 python3 ml/training/train.py
 ```
 
-The committed comparison report selected **XGBoost** with MAE 1.8917, RMSE 5.5328, and R² 0.9393 on a fixed 80/20 random split. Full source provenance, schemas, and caveats are in [docs/DATA_SOURCES.md](docs/DATA_SOURCES.md), [docs/DATA_INVENTORY.md](docs/DATA_INVENTORY.md), and [ml/evaluation/model_comparison.md](ml/evaluation/model_comparison.md).
+Only the crop-yield model is ML; recoverable biomass, pricing, transport cost, and matching use deterministic formulas. On the 80/20 random split (`38,571` train / `9,643` test), **XGBoost** achieved MAE `1.8917`, RMSE `5.5328`, and R² `0.9393`; on the temporal split (train `<= 2010`, `n=37,649`; test `2011–2015`, `n=10,565`), XGBoost achieved pooled MAE `2.347282`, RMSE `6.862457`, and R² `0.910692` (with modest within-crop temporal R² from `-0.098165` for Cotton to `0.577607` for Sugarcane). Full provenance, per-crop metrics, and plausibility notes are in [docs/DATA_SOURCES.md](docs/DATA_SOURCES.md), [docs/DATA_INVENTORY.md](docs/DATA_INVENTORY.md), [ml/evaluation/model_comparison.md](ml/evaluation/model_comparison.md), [ml/evaluation/per_crop_metrics.md](ml/evaluation/per_crop_metrics.md), and [ml/evaluation/yield_plausibility.md](ml/evaluation/yield_plausibility.md).
 
 ## Testing and checks
 
@@ -238,7 +229,7 @@ npm run lint
 npm run build
 ```
 
-The backend tests cover authentication, farm/buyer flows, prediction persistence, transport/profit math, matching, GIS proximity, and the empirical-data preprocessing path.
+The backend test suite (**100 tests**) covers authentication, farm/buyer flows, prediction persistence, transport/profit math, matching, GIS proximity, and the empirical-data preprocessing path.
 
 ## Configuration
 
@@ -246,7 +237,7 @@ The backend tests cover authentication, farm/buyer flows, prediction persistence
 | --- | --- | --- |
 | `DATABASE_URL` | `sqlite:///./bioplan.db` | SQLAlchemy connection string. |
 | `APP_ENV` | empty (treated as `production`) | Set to `development` for local console reset logs and relaxed `/docs` CSP; missing/other values enforce production security rules. |
-| `SEED_DEV_PASSWORD` | unset | Password used by `database/seed/seed.py` for demo accounts when `APP_ENV=development` (must be set in shell when running `seed.py`). |
+| `SEED_DEV_PASSWORD` | unset | Optional password used only when running `database/seed/seed.py` with `APP_ENV=development` to create sample development accounts (unset by default; accounts are normally created via the registration pages). |
 | `TRUST_PROXY` | `false` | Set to `true` only behind a trusted reverse proxy so rate limiting honours `X-Forwarded-For`. |
 | `JWT_SECRET` | **none (required)** | Signing key for access and reset tokens (minimum 32 chars, non-placeholder; app refuses to start otherwise). |
 | `JWT_ALGORITHM` | `HS256` | JWT algorithm. |
@@ -260,17 +251,17 @@ The backend tests cover authentication, farm/buyer flows, prediction persistence
 
 ## Known limitations
 
-- `WeatherData` exists in the schema but is not populated by a live weather-ingestion service. Runtime predictions therefore use fallback temperature (25°C) and rainfall (500 mm) values.
-- Training temperature is a season/state climatological approximation, not observed IMD temperature data.
-- The seed records, buyer locations/demands, residue coefficients, base prices, freight rate, matching weights, and no-prediction yield fallback are prototype assumptions; validate them for an operational region.
-- Password-reset does not send emails or OTPs; in `APP_ENV=development`, the reset token is logged to the server console/stdout (never returned in HTTP responses).
-- Rate limiting and consumed reset-token JTI tracking use per-process in-memory state (multi-worker deployments require an external shared store such as Redis).
-- Access tokens are 24-hour JWTs without refresh-token rotation (`SEC-08` out of scope for Sprint 2).
-- The API creates tables automatically and has no database migration, observability, authorization audit trail, or production deployment configuration.
-- The persisted biomass model-version label is `biomass_formula_v1.0`, while yield records currently use a static `random_forest_v1.0` label; retraining currently selects XGBoost (and `confidence=0.92` is a static placeholder). Version metadata and uncertainty reporting are open under `DATA-02`/`DATA-03`.
+- `ml/data_ingestion/load_weather_db.py` loads IMD district rainfall normals into `WeatherData` (3,180 rows across 636 districts), leaving 233 of 651 raw processed `(state, district)` pairs without a row so runtime estimates there use explicit `default_fallback` (`25.0 °C`, `500.0 mm`).
+- Training and runtime temperature is a seasonal/state climatological approximation, and rainfall is a district normal, not observed weather; crop data ends in 2015.
+- Only crop yield is ML; residue coefficients (except Rice/Wheat CRR matching SSS-NIBE (MNRE) National Biomass Atlas crop-residue ratios, `https://nibe.res.in/english/pdf/Crops-CRR-and-CV.xlsx`, file accessed 2026-12-04; publication year not stated in the fetched file), base prices, freight rate, matching weights, 45-day window, and no-prediction fallbacks are project assumptions or design choices, and distances are straight-line Haversine.
+- Pooled R² is inflated by sugarcane's scale, recent years (2011–2015) are under-predicted, the API's random-split 80% `uncertainty` interval is narrower than temporal spread, and cotton yield units are unverified (`confidence` is `null`).
+- `GET /api/gis/nearby-farms` still returns full farm records on the wire (`C-04` open) while the buyer UI displays only reduced fields; `phone` is validated on registration but not stored; password reset logs tokens only to the dev console (`APP_ENV=development`); access tokens sit in `localStorage`; there are no Alembic migrations, Dockerfiles, or CI workflows.
+
+See [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMITATIONS.md) for the full sourced list.
 
 ## Further documentation
 
+- [Known limitations](docs/KNOWN_LIMITATIONS.md)
 - [Dataset notes](docs/dataset_notes.md)
 - [Data sources and provenance](docs/DATA_SOURCES.md)
 - [Data inventory and assumption audit](docs/DATA_INVENTORY.md)

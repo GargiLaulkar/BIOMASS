@@ -1,5 +1,71 @@
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
 
+async function publicAuthRequest(endpoint, body) {
+  let response;
+
+  try {
+    response = await fetch(`${API_BASE_URL}${endpoint}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(body)
+    });
+  } catch {
+    const error = new Error('Network request failed');
+    error.status = 0;
+    error.detail = 'Network request failed';
+    error.fieldErrors = null;
+    error.retryAfter = null;
+    throw error;
+  }
+
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    let detail = 'API request failed';
+    let fieldErrors = null;
+
+    if (typeof data.detail === 'string') {
+      detail = data.detail;
+    } else if (Array.isArray(data.detail)) {
+      const messages = data.detail
+        .map((item) => typeof item?.msg === 'string' ? item.msg : null)
+        .filter(Boolean);
+      detail = messages.length > 0 ? messages.join(', ') : detail;
+
+      fieldErrors = {};
+      for (const item of data.detail) {
+        if (!Array.isArray(item?.loc) || typeof item?.msg !== 'string') continue;
+        const field = item.loc[item.loc.length - 1];
+        if (typeof field === 'string' || typeof field === 'number') {
+          fieldErrors[String(field)] = item.msg;
+        }
+      }
+      if (Object.keys(fieldErrors).length === 0) {
+        fieldErrors = null;
+      }
+    } else if (typeof data === 'string') {
+      detail = data;
+    } else if (typeof data.message === 'string') {
+      detail = data.message;
+    }
+
+    const retryHeader = response.headers.get('Retry-After');
+    const retryAfter = retryHeader !== null && Number.isFinite(Number(retryHeader))
+      ? Number(retryHeader)
+      : null;
+
+    const error = new Error(detail);
+    error.status = response.status;
+    error.detail = detail;
+    error.fieldErrors = fieldErrors;
+    error.retryAfter = retryAfter;
+    throw error;
+  }
+
+  return data;
+}
+
 class ApiService {
   constructor() {
     this.token = localStorage.getItem('bioplan_token') || null;
@@ -67,6 +133,10 @@ class ApiService {
   }
 
   // --- Auth Endpoints ---
+  async getMe() {
+    return this.request('/api/auth/me');
+  }
+
   async register(name, email, password, role) {
     return this.request('/api/auth/register', {
       method: 'POST',
@@ -161,7 +231,7 @@ class ApiService {
 
   // --- Buyers & Demands Endpoints ---
   async getMyBuyerProfile() {
-    return this.request('/api/buyers/me');
+    return this.request('/api/buyers/me?allow_empty=true');
   }
 
   async createBuyerProfile(profileData) {
@@ -213,6 +283,93 @@ class ApiService {
   async getNearbyFarms(buyerId, radiusKm = 50.0) {
     return this.request(`/api/gis/nearby-farms?buyer_id=${buyerId}&radius_km=${radiusKm}`);
   }
+
+  // --- Procurement Applications & Slots ---
+  async applyForRequest(payload) {
+    return this.request('/api/procurement/apply', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+  }
+
+  async getMyApplications() {
+    return this.request('/api/procurement/applications/me');
+  }
+
+  async getIncomingRequests() {
+    return this.request('/api/procurement/requests/incoming');
+  }
+
+  async acceptApplication(appId) {
+    return this.request(`/api/procurement/applications/${appId}/accept`, {
+      method: 'POST'
+    });
+  }
+
+  async rejectApplication(appId) {
+    return this.request(`/api/procurement/applications/${appId}/reject`, {
+      method: 'POST'
+    });
+  }
+
+  async getProcurementSlots() {
+    return this.request('/api/procurement/slots');
+  }
+
+  async createProcurementSlot(payload) {
+    return this.request('/api/procurement/slots', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+  }
+
+  async bookProcurementSlot(slotId, farmId) {
+    return this.request(`/api/procurement/slots/${slotId}/book`, {
+      method: 'POST',
+      body: JSON.stringify({ farm_id: farmId })
+    });
+  }
+
+  async confirmProcurementSlot(slotId) {
+    return this.request(`/api/procurement/slots/${slotId}/confirm`, {
+      method: 'POST'
+    });
+  }
 }
 
 export const api = new ApiService();
+
+export function registerFarmer(name, email, password, phone) {
+  const body = { name, email, password };
+  if (typeof phone === 'string' && phone.trim()) {
+    body.phone = phone.trim();
+  }
+  return publicAuthRequest('/api/auth/farmer/register', body);
+}
+
+export function loginFarmer(email, password) {
+  return publicAuthRequest('/api/auth/farmer/login', { email, password });
+}
+
+export function registerBuyer(name, email, password, phone) {
+  const body = { name, email, password };
+  if (typeof phone === 'string' && phone.trim()) {
+    body.phone = phone.trim();
+  }
+  return publicAuthRequest('/api/auth/buyer/register', body);
+}
+
+export function loginBuyer(email, password) {
+  return publicAuthRequest('/api/auth/buyer/login', { email, password });
+}
+
+export function requestPasswordReset(email) {
+  return publicAuthRequest('/api/auth/forgot-password', { email });
+}
+
+export function confirmPasswordReset(token, newPassword) {
+  return publicAuthRequest('/api/auth/reset-password', {
+    token,
+    new_password: newPassword
+  });
+}

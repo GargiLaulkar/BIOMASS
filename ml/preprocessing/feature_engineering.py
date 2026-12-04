@@ -123,7 +123,7 @@ def engineer_features(
 ) -> pd.DataFrame:
     """
     Transforms cleaned crop and weather DataFrames into the final ML model feature schema:
-    ['state', 'district', 'crop', 'season', 'area_ha', 'temperature_c', 'rainfall_mm', 'yield_tons_per_ha']
+    ['state', 'district', 'crop', 'season', 'area_ha', 'temperature_c', 'rainfall_mm', 'yield_tons_per_ha', 'year']
     """
     # 1. Merge meteorological features
     merged = assign_meteorological_features(crop_clean.copy(), weather_clean.copy())
@@ -142,6 +142,15 @@ def engineer_features(
         "rainfall_mm": merged["rainfall_mm"].astype(float),
         "yield_tons_per_ha": merged["yield_tons_per_ha"].astype(float)
     })
+
+    year_values = pd.to_numeric(merged["Crop_Year"], errors="raise")
+    if (
+        year_values.isna().any()
+        or not year_values.between(1997, 2015, inclusive="both").all()
+        or not year_values.mod(1).eq(0).all()
+    ):
+        raise ValueError("Crop_Year must contain integer years from 1997 through 2015")
+    result["year"] = year_values.astype("int64")
     
     return result
 

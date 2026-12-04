@@ -1,20 +1,21 @@
-import React, { useState, useEffect } from 'react';
-import { useOutletContext } from 'react-router-dom';
+import React, { useState, useEffect, useCallback } from 'react';
+import { useLocation } from 'react-router-dom';
 import { api } from '../services/api';
 import BiomassMap from './BiomassMap';
+import NearbyFarmsTable from './NearbyFarmsTable';
+import MapLegend from './MapLegend';
+import Notice from './Notice';
+import DialogFrame from './DialogFrame';
 import {
-  Factory,
   Plus,
   TrendingUp,
   MapPin,
   DollarSign,
-  Truck,
   Building,
-  Calendar,
   Layers,
-  CheckCircle2,
   RefreshCw,
-  AlertCircle
+  CalendarClock,
+  Check,
 } from 'lucide-react';
 import { Chart as ChartJS, ArcElement, Tooltip, Legend } from 'chart.js';
 import { Doughnut } from 'react-chartjs-2';
@@ -22,290 +23,737 @@ import { useTranslation } from 'react-i18next';
 
 ChartJS.register(ArcElement, Tooltip, Legend);
 
+function getDefaultDemandWindow() {
+  const now = Date.now();
+  return {
+    start: new Date(now).toISOString().split('T')[0],
+    end: new Date(now + 60 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
+  };
+}
+
+function createInitialDemandState() {
+  const { start, end } = getDefaultDemandWindow();
+  return {
+    biomass_type: 'Rice (Paddy)',
+    required_quantity: 500.0,
+    procurement_start: start,
+    procurement_end: end,
+    offered_price: 3100.0,
+  };
+}
+
+function getBuyerView(pathname) {
+  if (pathname.includes('/demands')) return 'demands';
+  if (pathname.includes('/slots')) return 'slots';
+  if (pathname.includes('/farms')) return 'farms';
+  if (pathname.includes('/gis')) return 'gis';
+  if (pathname.includes('/analytics')) return 'analytics';
+  return 'overview';
+}
+
 export default function BuyerDashboard() {
   const { t } = useTranslation();
-  const outletContext = useOutletContext();
-  const activeSection = outletContext?.activeSection;
-
-  useEffect(() => {
-    if (activeSection) {
-      const el = document.getElementById(`section-${activeSection}`);
-      if (el) {
-        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      }
-    }
-  }, [activeSection]);
+  const location = useLocation();
+  const activeView = getBuyerView(location.pathname);
 
   const [profile, setProfile] = useState(null);
   const [demands, setDemands] = useState([]);
   const [crops, setCrops] = useState([]);
   const [nearbyFarms, setNearbyFarms] = useState([]);
+  const [incomingApps, setIncomingApps] = useState([]);
+  const [slots, setSlots] = useState([]);
   const [radiusKm, setRadiusKm] = useState(50);
   const [loading, setLoading] = useState(true);
+  const [nearbyLoading, setNearbyLoading] = useState(false);
+  const [nearbyError, setNearbyError] = useState(null);
+  const [loadError, setLoadError] = useState(null);
+  const [statusMessage, setStatusMessage] = useState(null);
+  const [selectedFarmId, setSelectedFarmId] = useState(null);
 
-  // Profile Modal
   const [showProfileModal, setShowProfileModal] = useState(false);
+  const [profileError, setProfileError] = useState(null);
   const [profileForm, setProfileForm] = useState({
     company_name: '',
     latitude: 30.9100,
     longitude: 75.8700,
-    contact_information: ''
+    contact_information: '',
   });
 
-  // Demand Modal
   const [showDemandModal, setShowDemandModal] = useState(false);
   const [submittingDemand, setSubmittingDemand] = useState(false);
-  const [newDemand, setNewDemand] = useState({
-    biomass_type: 'Rice (Paddy)',
-    required_quantity: 500.0,
-    procurement_start: new Date().toISOString().split('T')[0],
-    procurement_end: new Date(Date.now() + 60 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
-    offered_price: 3100.0
-  });
+  const [demandError, setDemandError] = useState(null);
+  const [newDemand, setNewDemand] = useState(createInitialDemandState);
 
-  const fetchData = async () => {
+  const [slotForm, setSlotForm] = useState(() => ({
+    demand_id: '',
+    farm_id: '',
+    slot_date: getDefaultDemandWindow().start,
+    time_window: '09:00 AM - 12:00 PM',
+    quantity_tonnes: 10,
+    location_note: '',
+  }));
+  const [slotError, setSlotError] = useState(null);
+  const [savingSlot, setSavingSlot] = useState(false);
+
+  const fetchData = useCallback(async () => {
     setLoading(true);
+    setLoadError(null);
+    setNearbyError(null);
     try {
-      const [cropsRes, myDemandsRes] = await Promise.all([
+      const [cropsRes, myDemandsRes, appsRes, slotsRes] = await Promise.all([
         api.getCrops(),
-        api.getMyDemands().catch(() => [])
+        api.getMyDemands().catch(() => []),
+        api.getIncomingRequests().catch(() => []),
+        api.getProcurementSlots().catch(() => []),
       ]);
       setCrops(cropsRes);
       setDemands(myDemandsRes);
+      setIncomingApps(Array.isArray(appsRes) ? appsRes : []);
+      setSlots(Array.isArray(slotsRes) ? slotsRes : []);
 
-      // Check profile
       try {
         const myProfile = await api.getMyBuyerProfile();
-        setProfile(myProfile);
-        setProfileForm({
-          company_name: myProfile.company_name,
-          latitude: myProfile.latitude,
-          longitude: myProfile.longitude,
-          contact_information: myProfile.contact_information || ''
-        });
+        if (!myProfile) {
+          setProfile(null);
+          setNearbyFarms([]);
+          setShowProfileModal(true);
+        } else {
+          setProfile(myProfile);
+          setProfileForm({
+            company_name: myProfile.company_name,
+            latitude: myProfile.latitude,
+            longitude: myProfile.longitude,
+            contact_information: myProfile.contact_information || '',
+          });
 
-        // Fetch nearby farms for this buyer
-        const farmsGis = await api.getNearbyFarms(myProfile.id, radiusKm).catch(() => []);
-        setNearbyFarms(farmsGis.map(item => ({
-          ...item.farm,
-          distance_km: item.distance_km
-        })));
-      } catch (err) {
-        // No profile yet, prompt creation
+          setNearbyLoading(true);
+          try {
+            const farmsGis = await api.getNearbyFarms(myProfile.id, radiusKm);
+            setNearbyFarms(
+              farmsGis.map((item) => ({
+                ...item.farm,
+                distance_km: item.distance_km,
+                farmer_name: item.farmer_name,
+                farmer_contact: item.farmer_contact,
+              }))
+            );
+          } catch {
+            setNearbyFarms([]);
+            setNearbyError(t('buyer.nearby.error'));
+          } finally {
+            setNearbyLoading(false);
+          }
+        }
+      } catch {
+        setProfile(null);
+        setNearbyFarms([]);
         setShowProfileModal(true);
       }
     } catch (err) {
-      console.error("Error fetching buyer dashboard data:", err);
+      setLoadError(err.message || t('buyer.loadError'));
     } finally {
       setLoading(false);
     }
-  };
+  }, [radiusKm, t]);
 
   useEffect(() => {
-    fetchData();
-  }, []);
+    let active = true;
+    async function init() {
+      if (active) await fetchData();
+    }
+    init();
+    return () => {
+      active = false;
+    };
+  }, [fetchData]);
 
   const handleRadiusChange = async (newRadius) => {
     setRadiusKm(newRadius);
+    setSelectedFarmId(null);
     if (profile) {
+      setNearbyLoading(true);
+      setNearbyError(null);
       try {
         const farmsGis = await api.getNearbyFarms(profile.id, newRadius);
-        setNearbyFarms(farmsGis.map(item => ({
-          ...item.farm,
-          distance_km: item.distance_km
-        })));
-      } catch (err) {
-        console.error("Failed to update radius GIS:", err);
+        setNearbyFarms(
+          farmsGis.map((item) => ({
+            ...item.farm,
+            distance_km: item.distance_km,
+            farmer_name: item.farmer_name,
+            farmer_contact: item.farmer_contact,
+          }))
+        );
+      } catch {
+        setNearbyError(t('buyer.nearby.error'));
+      } finally {
+        setNearbyLoading(false);
       }
     }
   };
 
   const handleSaveProfile = async (e) => {
     e.preventDefault();
+    setProfileError(null);
     try {
       let saved;
+      const payload = {
+        company_name: profileForm.company_name,
+        latitude: parseFloat(profileForm.latitude),
+        longitude: parseFloat(profileForm.longitude),
+        contact_information: profileForm.contact_information,
+      };
       if (profile) {
-        saved = await api.updateBuyerProfile(profile.id, {
-          company_name: profileForm.company_name,
-          latitude: parseFloat(profileForm.latitude),
-          longitude: parseFloat(profileForm.longitude),
-          contact_information: profileForm.contact_information
-        });
+        saved = await api.updateBuyerProfile(profile.id, payload);
       } else {
-        saved = await api.createBuyerProfile({
-          company_name: profileForm.company_name,
-          latitude: parseFloat(profileForm.latitude),
-          longitude: parseFloat(profileForm.longitude),
-          contact_information: profileForm.contact_information
-        });
+        saved = await api.createBuyerProfile(payload);
       }
       setProfile(saved);
       setShowProfileModal(false);
+      setStatusMessage(t('buyer.profile.saved'));
       await fetchData();
     } catch (err) {
-      alert(`Failed to save buyer profile: ${err.message}`);
+      setProfileError(`${t('buyer.profile.saveFailed')}: ${err.message}`);
     }
   };
 
   const handleCreateDemand = async (e) => {
     e.preventDefault();
     setSubmittingDemand(true);
+    setDemandError(null);
     try {
       await api.createDemand({
         biomass_type: newDemand.biomass_type,
         required_quantity: parseFloat(newDemand.required_quantity),
         procurement_start: newDemand.procurement_start,
         procurement_end: newDemand.procurement_end,
-        offered_price: parseFloat(newDemand.offered_price)
+        offered_price: parseFloat(newDemand.offered_price),
       });
       setShowDemandModal(false);
+      setStatusMessage(t('buyer.demand.created'));
       await fetchData();
     } catch (err) {
-      alert(`Failed to create procurement demand: ${err.message}`);
+      setDemandError(`${t('buyer.demand.createFailed')}: ${err.message}`);
     } finally {
       setSubmittingDemand(false);
     }
   };
 
-  // Metrics
-  const totalDemandedQty = demands.reduce((acc, d) => acc + d.required_quantity, 0);
-  const totalBudget = demands.reduce((acc, d) => acc + (d.required_quantity * d.offered_price), 0);
+  const handleAcceptApplication = async (appId) => {
+    try {
+      await api.acceptApplication(appId);
+      setStatusMessage(t('buyer.requests.acceptedSuccess'));
+      await fetchData();
+    } catch (err) {
+      setLoadError(err.message || t('buyer.requests.actionFailed'));
+    }
+  };
 
-  // Doughnut Chart Data by Biomass Type
+  const handleRejectApplication = async (appId) => {
+    try {
+      await api.rejectApplication(appId);
+      setStatusMessage(t('buyer.requests.rejectedSuccess'));
+      await fetchData();
+    } catch (err) {
+      setLoadError(err.message || t('buyer.requests.actionFailed'));
+    }
+  };
+
+  const handleCreateSlot = async (e) => {
+    e.preventDefault();
+    setSlotError(null);
+    setSavingSlot(true);
+    try {
+      await api.createProcurementSlot({
+        demand_id: slotForm.demand_id ? parseInt(slotForm.demand_id, 10) : null,
+        farm_id: slotForm.farm_id ? parseInt(slotForm.farm_id, 10) : null,
+        slot_date: slotForm.slot_date,
+        time_window: slotForm.time_window,
+        quantity_tonnes: parseFloat(slotForm.quantity_tonnes),
+        location_note: slotForm.location_note.trim() || null,
+      });
+      setStatusMessage(t('buyer.slots.createdSuccess'));
+      await fetchData();
+    } catch (err) {
+      setSlotError(err.message || t('buyer.slots.createFailed'));
+    } finally {
+      setSavingSlot(false);
+    }
+  };
+
+  const handleConfirmSlot = async (slotId) => {
+    try {
+      await api.confirmProcurementSlot(slotId);
+      setStatusMessage(t('buyer.slots.confirmedSuccess'));
+      await fetchData();
+    } catch (err) {
+      setSlotError(err.message || t('buyer.slots.createFailed'));
+    }
+  };
+
+  const statusLabel = (st) => {
+    if (st === 'accepted') return t('common.status.accepted');
+    if (st === 'rejected') return t('common.status.rejected');
+    if (st === 'confirmed') return t('common.status.confirmed');
+    if (st === 'booked') return t('common.status.booked');
+    if (st === 'available') return t('common.status.available');
+    return t('common.status.pending');
+  };
+
+  const totalDemandedQty = demands.reduce((acc, d) => acc + d.required_quantity, 0);
+  const totalBudget = demands.reduce(
+    (acc, d) => acc + d.required_quantity * d.offered_price,
+    0
+  );
+
   const biomassDemandMap = demands.reduce((acc, d) => {
     acc[d.biomass_type] = (acc[d.biomass_type] || 0) + d.required_quantity;
     return acc;
   }, {});
+  const demandEntries = Object.entries(biomassDemandMap);
 
-  const doughnutData = {
-    labels: Object.keys(biomassDemandMap).length > 0 ? Object.keys(biomassDemandMap) : ['Rice (Paddy)', 'Wheat'],
-    datasets: [
-      {
-        data: Object.values(biomassDemandMap).length > 0 ? Object.values(biomassDemandMap) : [500, 300],
-        backgroundColor: ['#10b981', '#f59e0b', '#3b82f6', '#a855f7', '#ec4899'],
-        borderWidth: 0
-      }
-    ]
-  };
+  const doughnutData =
+    demandEntries.length > 0
+      ? {
+          labels: demandEntries.map(([label]) => label),
+          datasets: [
+            {
+              data: demandEntries.map(([, qty]) => qty),
+              backgroundColor: [
+                '#0F3B6C',
+                '#1E7B34',
+                '#E07B1A',
+                '#4A5568',
+                '#0A2A4E',
+              ],
+              borderColor: '#FFFFFF',
+              borderWidth: 1,
+            },
+          ],
+        }
+      : null;
 
   return (
-    <div id="section-overview" style={{ paddingBottom: '2rem' }}>
-      {/* Top Header */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2rem', flexWrap: 'wrap', gap: '1rem' }}>
+    <div className="fe05-dashboard">
+      {loading && <Notice kind="info">{t('buyer.loading')}</Notice>}
+      {loadError && <Notice kind="error">{loadError}</Notice>}
+      {statusMessage && <Notice kind="success">{statusMessage}</Notice>}
+
+      <section className="fe05-dashboard-header" aria-labelledby="fe06-dashboard-heading">
         <div>
-          <h1 style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-            <span>{t('buyerDashboard')}</span>
-            <span className="badge badge-amber">{t('demandMatching')}</span>
-          </h1>
+          <h1 id="fe06-dashboard-heading">{t('buyerDashboard')}</h1>
           <p>
-            {profile ? `Managing facility: ${profile.company_name} | Coords: [${profile.latitude}, ${profile.longitude}]` : 'Setup your industrial procurement profile and post biomass tenders.'}
+            {profile
+              ? t('buyer.header.managing', { company: profile.company_name })
+              : t('buyer.header.setupPrompt')}
           </p>
         </div>
 
-        <div style={{ display: 'flex', gap: '0.75rem' }}>
-          <button className="btn btn-secondary" onClick={() => setShowProfileModal(true)}>
-            <Building size={16} />
+        <div className="fe06-header-actions">
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => {
+              setProfileError(null);
+              setShowProfileModal(true);
+            }}
+          >
+            <Building size={16} aria-hidden="true" />
             <span>{profile ? t('editProfile') : t('setupProfile')}</span>
           </button>
-          <button className="btn btn-warning" onClick={() => setShowDemandModal(true)}>
-            <Plus size={18} />
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => {
+              setDemandError(null);
+              setShowDemandModal(true);
+            }}
+          >
+            <Plus size={18} aria-hidden="true" />
             <span>{t('postDemand')}</span>
           </button>
         </div>
-      </div>
+      </section>
 
-      {/* Metrics Row */}
-      <div className="grid-4" style={{ marginBottom: '2rem' }}>
-        <div className="glass-panel stat-card">
-          <div className="stat-icon-wrapper stat-icon-amber">
-            <Layers size={24} />
-          </div>
-          <div>
-            <div className="stat-value">{demands.length}</div>
-            <div className="stat-label">{t('activeDemands')}</div>
-          </div>
-        </div>
+      {activeView === 'overview' && (
+        <>
+          <section className="fe05-summary-grid" aria-label={t('buyer.summaryHeading')}>
+            <div className="fe05-summary-card">
+              <Layers size={20} aria-hidden="true" />
+              <div>
+                <strong>{demands.length}</strong>
+                <span>{t('activeDemands')}</span>
+              </div>
+            </div>
+            <div className="fe05-summary-card">
+              <TrendingUp size={20} aria-hidden="true" />
+              <div>
+                <strong>{totalDemandedQty.toFixed(2)} t</strong>
+                <span>{t('totalVolume')}</span>
+              </div>
+            </div>
+            <div className="fe05-summary-card">
+              <MapPin size={20} aria-hidden="true" />
+              <div>
+                <strong>{nearbyFarms.length}</strong>
+                <span>{t('farmsInRadius', { radius: radiusKm })}</span>
+              </div>
+            </div>
+            <div className="fe05-summary-card">
+              <DollarSign size={20} aria-hidden="true" />
+              <div>
+                <strong>₹{totalBudget.toFixed(2)}</strong>
+                <span>{t('budget')}</span>
+              </div>
+            </div>
+          </section>
 
-        <div className="glass-panel stat-card">
-          <div className="stat-icon-wrapper stat-icon-green">
-            <TrendingUp size={24} />
-          </div>
-          <div>
-            <div className="stat-value">{totalDemandedQty.toLocaleString()} MT</div>
-            <div className="stat-label">{t('totalVolume')}</div>
-          </div>
-        </div>
-
-        <div className="glass-panel stat-card">
-          <div className="stat-icon-wrapper stat-icon-blue">
-            <MapPin size={24} />
-          </div>
-          <div>
-            <div className="stat-value">{nearbyFarms.length}</div>
-            <div className="stat-label">{t('farmsInRadius', { radius: radiusKm })}</div>
-          </div>
-        </div>
-
-        <div className="glass-panel stat-card">
-          <div className="stat-icon-wrapper stat-icon-purple">
-            <DollarSign size={24} />
-          </div>
-          <div>
-            <div className="stat-value">₹{(totalBudget / 100000).toFixed(1)}L</div>
-            <div className="stat-label">{t('budget')}</div>
-          </div>
-        </div>
-      </div>
-
-      {/* ── Stacked Dashboard Layout ────────────────────── */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '2.5rem' }}>
-        
-        {/* Left Column: Active Demands & Supplier Recommendations */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
-          
-          {/* Active Demands Table */}
-          <div id="section-demands" className="glass-panel" style={{ padding: '1.5rem' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
-              <h3 style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                <Layers size={20} color="var(--amber-400)" />
-                <span>{t('requirements')}</span>
-              </h3>
-              <button className="btn btn-secondary btn-sm" onClick={fetchData}>
-                <RefreshCw size={14} /> {t('refresh')}
+          <section className="fe05-section" aria-labelledby="fe06-profile-heading">
+            <div className="fe05-section-header">
+              <h2 id="fe06-profile-heading">{t('buyer.profile.heading')}</h2>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => {
+                  setProfileError(null);
+                  setShowProfileModal(true);
+                }}
+              >
+                <Building size={16} aria-hidden="true" />
+                <span>{profile ? t('editProfile') : t('setupProfile')}</span>
               </button>
+            </div>
+            {profile ? (
+              <div className="table-wrap">
+                <table className="fe05-table fe06-profile-table">
+                  <caption>{t('buyer.profile.caption')}</caption>
+                  <tbody>
+                    <tr>
+                      <th scope="row">{t('companyName')}</th>
+                      <td>{profile.company_name}</td>
+                    </tr>
+                    <tr>
+                      <th scope="row">{t('buyer.profile.coordinates')}</th>
+                      <td>
+                        {Number(profile.latitude).toFixed(4)},{' '}
+                        {Number(profile.longitude).toFixed(4)}
+                      </td>
+                    </tr>
+                    <tr>
+                      <th scope="row">{t('contact')}</th>
+                      <td>{profile.contact_information || t('noContact')}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <Notice kind="info">{t('buyer.profile.empty')}</Notice>
+            )}
+          </section>
+        </>
+      )}
+
+      {activeView === 'demands' && (
+        <>
+          <section id="section-demands" className="fe05-section" aria-labelledby="fe06-demands-heading">
+            <div className="fe05-section-header">
+              <h2 id="fe06-demands-heading">{t('requirements')}</h2>
+              <div className="fe06-header-actions">
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => {
+                    setDemandError(null);
+                    setShowDemandModal(true);
+                  }}
+                >
+                  <Plus size={16} aria-hidden="true" />
+                  <span>{t('postDemand')}</span>
+                </button>
+                <button type="button" className="btn btn-secondary" onClick={fetchData}>
+                  <RefreshCw size={16} aria-hidden="true" />
+                  <span>{t('refresh')}</span>
+                </button>
+              </div>
             </div>
 
             {demands.length === 0 ? (
-              <div style={{ textAlign: 'center', padding: '2rem 1rem', background: 'rgba(0,0,0,0.2)', borderRadius: 'var(--radius-sm)' }}>
-                <Factory size={32} color="var(--amber-400)" style={{ margin: '0 auto 0.5rem' }} />
-                <div style={{ fontWeight: 600, color: 'var(--ink-900)' }}>{t('noDemands')}</div>
-                <p style={{ fontSize: '0.85rem', marginBottom: '1rem' }}>{t('buyerDescText')}</p>
-                <button className="btn btn-warning btn-sm" onClick={() => setShowDemandModal(true)}>
-                  <Plus size={16} /> {t('createDemand')}
+              <div className="fe05-empty">
+                <p>{t('noDemands')}</p>
+                <p>{t('buyerDescText')}</p>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => {
+                    setDemandError(null);
+                    setShowDemandModal(true);
+                  }}
+                >
+                  <Plus size={16} aria-hidden="true" />
+                  <span>{t('createDemand')}</span>
                 </button>
               </div>
             ) : (
-              <div style={{ overflowX: 'auto' }}>
-                <table className="custom-table">
+              <div className="table-wrap">
+                <table className="fe05-table">
+                  <caption>{t('buyer.demand.caption')}</caption>
                   <thead>
                     <tr>
-                      <th>{t('biomass')}</th><th>{t('quantity')}</th><th>{t('price')}</th><th>{t('timeline')}</th>
+                      <th scope="col">{t('biomass')}</th>
+                      <th scope="col">{t('quantity')}</th>
+                      <th scope="col">{t('price')}</th>
+                      <th scope="col">{t('timeline')}</th>
                     </tr>
                   </thead>
                   <tbody>
                     {demands.map((d) => (
                       <tr key={d.id}>
+                        <th scope="row">{d.biomass_type}</th>
+                        <td>{Number(d.required_quantity).toFixed(2)} t</td>
+                        <td>₹{Number(d.offered_price).toFixed(2)} /t</td>
                         <td>
-                          <span className="badge badge-emerald">🌾 {d.biomass_type}</span>
+                          {d.procurement_start} – {d.procurement_end}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+
+          <section className="fe05-section" aria-labelledby="fe06-incoming-apps-heading">
+            <h2 id="fe06-incoming-apps-heading">{t('buyer.requests.incomingHeading')}</h2>
+            {incomingApps.length === 0 ? (
+              <Notice kind="info">{t('buyer.requests.noneIncoming')}</Notice>
+            ) : (
+              <div className="table-wrap">
+                <table className="fe05-table">
+                  <caption>{t('buyer.requests.incomingCaption')}</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">{t('buyer.nearby.farmerName')}</th>
+                      <th scope="col">{t('buyer.nearby.farmName')}</th>
+                      <th scope="col">{t('district')}</th>
+                      <th scope="col">{t('buyer.nearby.crop')}</th>
+                      <th scope="col">{t('farmer.requests.offeredQty')}</th>
+                      <th scope="col">{t('buyer.nearby.contact')}</th>
+                      <th scope="col">{t('farmer.portfolio.status')}</th>
+                      <th scope="col">{t('farmer.portfolio.actions')}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {incomingApps.map((app) => (
+                      <tr key={app.id}>
+                        <th scope="row">{app.farmer_name || t('buyer.notAvailable')}</th>
+                        <td>{app.farm_name || t('buyer.notAvailable')}</td>
+                        <td>
+                          {app.district}, {app.state}
+                        </td>
+                        <td>{app.crop_name || app.biomass_type || t('buyer.notAvailable')}</td>
+                        <td>{Number(app.offered_quantity).toFixed(2)} t</td>
+                        <td>{app.farmer_contact || t('buyer.notAvailable')}</td>
+                        <td>
+                          <span className={`status-badge status-badge--${app.status}`}>
+                            {statusLabel(app.status)}
+                          </span>
                         </td>
                         <td>
-                          <strong style={{ color: 'var(--ink-900)' }}>{d.required_quantity} MT</strong>
+                          {app.status === 'pending' ? (
+                            <div className="fe05-confirm-actions">
+                              <button
+                                type="button"
+                                className="btn btn-green btn-sm"
+                                onClick={() => handleAcceptApplication(app.id)}
+                              >
+                                <Check size={14} aria-hidden="true" />
+                                <span>{t('buyer.requests.acceptOrder')}</span>
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                onClick={() => handleRejectApplication(app.id)}
+                              >
+                                {t('buyer.requests.rejectOrder')}
+                              </button>
+                            </div>
+                          ) : (
+                            <span>{statusLabel(app.status)}</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        </>
+      )}
+
+      {activeView === 'slots' && (
+        <section className="fe05-section" aria-labelledby="fe06-slots-heading">
+          <h2 id="fe06-slots-heading">{t('buyer.slots.heading')}</h2>
+          {slotError && <Notice kind="error">{slotError}</Notice>}
+          {!profile ? (
+            <Notice kind="info">{t('buyer.profile.empty')}</Notice>
+          ) : (
+            <form onSubmit={handleCreateSlot} className="fe05-panel">
+              <h3>{t('buyer.slots.bookFormHeading')}</h3>
+              <div className="fe05-form-grid">
+                <div className="form-group">
+                  <label className="form-label" htmlFor="buyer-slot-demand">
+                    {t('buyer.slots.linkedRequest')}
+                  </label>
+                  <select
+                    id="buyer-slot-demand"
+                    className="form-control"
+                    value={slotForm.demand_id}
+                    onChange={(e) => setSlotForm({ ...slotForm, demand_id: e.target.value })}
+                  >
+                    <option value="">{t('buyer.slots.optionalAny')}</option>
+                    {demands.map((d) => (
+                      <option key={d.id} value={d.id}>
+                        {d.biomass_type} ({d.required_quantity} t)
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="form-group">
+                  <label className="form-label" htmlFor="buyer-slot-farm">
+                    {t('buyer.slots.assignFarm')}
+                  </label>
+                  <select
+                    id="buyer-slot-farm"
+                    className="form-control"
+                    value={slotForm.farm_id}
+                    onChange={(e) => setSlotForm({ ...slotForm, farm_id: e.target.value })}
+                  >
+                    <option value="">{t('buyer.slots.openSlotOption')}</option>
+                    {nearbyFarms.map((f) => (
+                      <option key={f.id} value={f.id}>
+                        {f.farmer_name || f.farm_name} — {f.district}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="form-group">
+                  <label className="form-label" htmlFor="buyer-slot-date">
+                    {t('farmer.slots.date')}
+                  </label>
+                  <input
+                    id="buyer-slot-date"
+                    type="date"
+                    className="form-control"
+                    value={slotForm.slot_date}
+                    onChange={(e) => setSlotForm({ ...slotForm, slot_date: e.target.value })}
+                    required
+                  />
+                </div>
+              </div>
+              <div className="fe05-form-grid">
+                <div className="form-group">
+                  <label className="form-label" htmlFor="buyer-slot-window">
+                    {t('farmer.slots.timeWindow')}
+                  </label>
+                  <select
+                    id="buyer-slot-window"
+                    className="form-control"
+                    value={slotForm.time_window}
+                    onChange={(e) => setSlotForm({ ...slotForm, time_window: e.target.value })}
+                  >
+                    <option value="09:00 AM - 12:00 PM">09:00 AM - 12:00 PM</option>
+                    <option value="12:00 PM - 03:00 PM">12:00 PM - 03:00 PM</option>
+                    <option value="03:00 PM - 06:00 PM">03:00 PM - 06:00 PM</option>
+                  </select>
+                </div>
+                <div className="form-group">
+                  <label className="form-label" htmlFor="buyer-slot-qty">
+                    {t('farmer.slots.quantity')}
+                  </label>
+                  <input
+                    id="buyer-slot-qty"
+                    type="number"
+                    step="0.5"
+                    min="0.5"
+                    className="form-control"
+                    value={slotForm.quantity_tonnes}
+                    onChange={(e) =>
+                      setSlotForm({ ...slotForm, quantity_tonnes: e.target.value })
+                    }
+                    required
+                  />
+                </div>
+                <div className="form-group">
+                  <label className="form-label" htmlFor="buyer-slot-note">
+                    {t('buyer.slots.locationNote')}
+                  </label>
+                  <input
+                    id="buyer-slot-note"
+                    type="text"
+                    className="form-control"
+                    value={slotForm.location_note}
+                    onChange={(e) =>
+                      setSlotForm({ ...slotForm, location_note: e.target.value })
+                    }
+                  />
+                </div>
+              </div>
+              <button type="submit" className="btn btn-primary" disabled={savingSlot}>
+                <CalendarClock size={16} aria-hidden="true" />
+                <span>{t('buyer.slots.bookButton')}</span>
+              </button>
+            </form>
+          )}
+
+          <div className="fe05-panel">
+            <h3>{t('buyer.slots.viewHeading')}</h3>
+            {slots.length === 0 ? (
+              <Notice kind="info">{t('buyer.slots.none')}</Notice>
+            ) : (
+              <div className="table-wrap">
+                <table className="fe05-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">{t('farmer.slots.date')}</th>
+                      <th scope="col">{t('farmer.slots.timeWindow')}</th>
+                      <th scope="col">{t('buyer.nearby.farmerName')}</th>
+                      <th scope="col">{t('buyer.nearby.farmName')}</th>
+                      <th scope="col">{t('buyer.nearby.contact')}</th>
+                      <th scope="col">{t('farmer.slots.quantity')}</th>
+                      <th scope="col">{t('farmer.portfolio.status')}</th>
+                      <th scope="col">{t('farmer.portfolio.actions')}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {slots.map((s) => (
+                      <tr key={s.id}>
+                        <th scope="row">{s.slot_date}</th>
+                        <td>{s.time_window}</td>
+                        <td>{s.farmer_name || '-'}</td>
+                        <td>
+                          {s.farm_name
+                            ? `${s.farm_name} (${s.farm_district || ''})`
+                            : '-'}
+                        </td>
+                        <td>{s.farmer_contact || '-'}</td>
+                        <td>{Number(s.quantity_tonnes).toFixed(2)} t</td>
+                        <td>
+                          <span className={`status-badge status-badge--${s.status}`}>
+                            {statusLabel(s.status)}
+                          </span>
                         </td>
                         <td>
-                          <strong style={{ color: 'var(--amber-400)' }}>₹{d.offered_price}</strong> /MT
-                        </td>
-                        <td style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
-                          {d.procurement_start} to {d.procurement_end}
+                          {s.status === 'booked' ? (
+                            <button
+                              type="button"
+                              className="btn btn-green btn-sm"
+                              onClick={() => handleConfirmSlot(s.id)}
+                            >
+                              {t('buyer.slots.confirmButton')}
+                            </button>
+                          ) : (
+                            <span>{statusLabel(s.status)}</span>
+                          )}
                         </td>
                       </tr>
                     ))}
@@ -314,118 +762,82 @@ export default function BuyerDashboard() {
               </div>
             )}
           </div>
+        </section>
+      )}
 
-          {/* Ranked Nearby Supplier Farms */}
-          <div id="section-matches" className="glass-panel" style={{ padding: '1.5rem' }}>
-            <h3 style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '1rem' }}>
-              <Truck size={20} color="var(--emerald-400)" />
-              <span>{t('farmSuppliers', { radius: radiusKm })}</span>
-            </h3>
-
-            {nearbyFarms.length > 0 ? (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-                {nearbyFarms.map((farm, idx) => (
-                  <div
-                    key={farm.id}
-                    className="glass-panel"
-                    style={{
-                      padding: '1rem',
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                      background: 'rgba(0,0,0,0.2)'
-                    }}
-                  >
-                    <div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                        <span className="badge badge-blue">Supplier #{idx + 1}</span>
-                        <strong style={{ color: 'var(--ink-900)' }}>{farm.farm_name}</strong>
-                      </div>
-                      <div style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginTop: '0.25rem' }}>
-                        📍 {farm.district}, {farm.state} • Area: {farm.area} ha
-                      </div>
-                      {farm.crops && farm.crops.length > 0 && (
-                        <div style={{ fontSize: '0.8rem', color: 'var(--emerald-400)', marginTop: '0.25rem' }}>
-                          Crops: {farm.crops.map(c => c.crop?.crop_name || `Crop #${c.crop_id}`).join(', ')}
-                        </div>
-                      )}
-                    </div>
-                    <div style={{ textAlign: 'right' }}>
-                      <div style={{ fontSize: '1.1rem', fontWeight: 700, color: 'var(--amber-400)' }}>
-                        {farm.distance_km} km
-                      </div>
-                      <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>{t('transitDistance')}</div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <div style={{ padding: '1.5rem', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.9rem' }}>
-                {t('noSuppliers', { radius: radiusKm })}
-              </div>
-            )}
+      {activeView === 'farms' && (
+        <section id="section-matches" className="fe05-section" aria-labelledby="fe06-nearby-heading">
+          <div className="fe05-section-header">
+            <h2 id="fe06-nearby-heading">{t('buyer.nearby.heading', { radius: radiusKm })}</h2>
+            <div className="fe05-field-inline">
+              <label htmlFor="buyer-farms-radius">{t('radius')}</label>
+              <select
+                id="buyer-farms-radius"
+                value={radiusKm}
+                onChange={(e) => handleRadiusChange(parseFloat(e.target.value))}
+              >
+                <option value={10}>10 km</option>
+                <option value={25}>25 km</option>
+                <option value={50}>50 km</option>
+                <option value={100}>100 km</option>
+              </select>
+            </div>
           </div>
+          <NearbyFarmsTable
+            farms={nearbyFarms}
+            radiusKm={radiusKm}
+            loading={nearbyLoading}
+            error={nearbyError}
+            selectedId={selectedFarmId}
+            onSelect={setSelectedFarmId}
+          />
+        </section>
+      )}
 
-        </div>
-
-        {/* Right Column: GIS Map & Demand Distribution */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
-          
-          {/* Spatial GIS Logistics Map */}
-          <div id="section-gis" className="glass-panel" style={{ padding: '1.5rem' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem', flexWrap: 'wrap', gap: '0.5rem' }}>
-              <h3 style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                <MapPin size={20} color="var(--amber-400)" />
-                <span>{t('geospatialNetwork')}</span>
-              </h3>
-
-              {/* Radius Filter */}
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>{t('radius')}</span>
-                <select
-                  value={radiusKm}
-                  onChange={(e) => handleRadiusChange(parseFloat(e.target.value))}
-                  style={{
-                    padding: '0.35rem 0.75rem',
-                    background: 'var(--bg-card-solid)',
-                    border: '1px solid var(--border-subtle)',
-                    color: 'var(--ink-900)',
-                    borderRadius: '6px',
-                    fontSize: '0.8rem'
-                  }}
-                >
-                  <option value={10}>10 km</option>
-                  <option value={25}>25 km</option>
-                  <option value={50}>50 km (Standard)</option>
-                  <option value={100}>100 km (Regional)</option>
-                </select>
-              </div>
-            </div>
-
-            <div className="map-card-wrapper">
-              <BiomassMap
-                center={profile ? [profile.latitude, profile.longitude] : [30.9100, 75.8700]}
-                selectedBuyer={profile}
-                buyers={profile ? [profile] : []}
-                farms={nearbyFarms}
-                radiusKm={radiusKm}
-                height="500px"
-              />
-            </div>
-
-            <div style={{ marginTop: '0.75rem', fontSize: '0.8rem', color: 'var(--text-muted)', display: 'flex', justifyContent: 'space-between' }}>
-              <span>🏭 Facility location + <strong>{nearbyFarms.length}</strong> supplier farms mapped</span>
-              <span>⚡ Haversine geodesic routing</span>
+      {activeView === 'gis' && (
+        <section id="section-gis" className="fe05-section" aria-labelledby="fe06-gis-heading">
+          <div className="fe05-section-header">
+            <h2 id="fe06-gis-heading">{t('geospatialNetwork')}</h2>
+            <div className="fe05-field-inline">
+              <label htmlFor="buyer-gis-radius">{t('radius')}</label>
+              <select
+                id="buyer-gis-radius"
+                value={radiusKm}
+                onChange={(e) => handleRadiusChange(parseFloat(e.target.value))}
+              >
+                <option value={10}>10 km</option>
+                <option value={25}>25 km</option>
+                <option value={50}>50 km</option>
+                <option value={100}>100 km</option>
+              </select>
             </div>
           </div>
 
-          {/* Demand Distribution Chart */}
-          <div id="section-analytics" className="glass-panel" style={{ padding: '1.5rem' }}>
-            <h3 style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '1rem' }}>
-              <TrendingUp size={20} color="var(--emerald-400)" />
-              <span>{t('demandAllocation')}</span>
-            </h3>
-            <div style={{ height: '220px', display: 'flex', justifyContent: 'center' }}>
+          <BiomassMap
+            center={
+              profile ? [profile.latitude, profile.longitude] : [30.9100, 75.8700]
+            }
+            selectedBuyer={profile}
+            buyers={profile ? [profile] : []}
+            farms={[]}
+            radiusKm={radiusKm}
+            height="500px"
+          />
+
+          <MapLegend primaryRole="facility" radiusKm={radiusKm} />
+          <p className="fe05-small-note">{t('buyer.gis.noFarmPositions')}</p>
+        </section>
+      )}
+
+      {activeView === 'analytics' && (
+        <section id="section-analytics" className="fe05-section" aria-labelledby="fe06-analytics-heading">
+          <h2 id="fe06-analytics-heading">{t('demandAllocation')}</h2>
+          {doughnutData ? (
+            <div
+              className="fe06-chart"
+              role="img"
+              aria-label={t('buyer.analytics.chartLabel')}
+            >
               <Doughnut
                 data={doughnutData}
                 options={{
@@ -434,188 +846,249 @@ export default function BuyerDashboard() {
                   plugins: {
                     legend: {
                       position: 'bottom',
-                      labels: { color: '#94a3b8', font: { family: 'Inter', size: 12 } }
-                    }
-                  }
+                      labels: {
+                        color: '#1B2430',
+                        font: { family: 'Noto Sans', size: 12 },
+                      },
+                    },
+                  },
                 }}
               />
             </div>
-          </div>
-
-        </div>
-
-      </div>
-
-      {/* Buyer Profile Setup Modal */}
-      {showProfileModal && (
-        <div className="modal-overlay" onClick={() => setShowProfileModal(false)}>
-          <div className="modal-content" onClick={(e) => e.stopPropagation()} style={{ padding: '2rem' }}>
-            <h2 style={{ fontSize: '1.5rem', marginBottom: '0.5rem' }}>
-              {profile ? t('editProfile') : t('setupProfile')}
-            </h2>
-            <p style={{ fontSize: '0.85rem', marginBottom: '1.5rem' }}>
-              Configure your industrial biomass processing plant, factory GPS coordinates, and procurement contacts.
-            </p>
-
-            <form onSubmit={handleSaveProfile}>
-              <div className="form-group">
-                <label className="form-label">{t('companyName')}</label>
-                <input
-                  type="text"
-                  className="form-control"
-                  placeholder="e.g. Satluj Bio-Ethanol Refinery"
-                  value={profileForm.company_name}
-                  onChange={(e) => setProfileForm({ ...profileForm, company_name: e.target.value })}
-                  required
-                />
-              </div>
-
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
-                <div className="form-group">
-                  <label className="form-label">{t('plantLatitude')}</label>
-                  <input
-                    type="number"
-                    step="0.0001"
-                    className="form-control"
-                    value={profileForm.latitude}
-                    onChange={(e) => setProfileForm({ ...profileForm, latitude: e.target.value })}
-                    required
-                  />
-                </div>
-                <div className="form-group">
-                  <label className="form-label">{t('plantLongitude')}</label>
-                  <input
-                    type="number"
-                    step="0.0001"
-                    className="form-control"
-                    value={profileForm.longitude}
-                    onChange={(e) => setProfileForm({ ...profileForm, longitude: e.target.value })}
-                    required
-                  />
-                </div>
-              </div>
-
-              <div className="form-group">
-                <label className="form-label">{t('contact')}</label>
-                <input
-                  type="text"
-                  className="form-control"
-                  placeholder="e.g. procurement@satlujbio.com, +91 98765 43210"
-                  value={profileForm.contact_information}
-                  onChange={(e) => setProfileForm({ ...profileForm, contact_information: e.target.value })}
-                  required
-                />
-              </div>
-
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem' }}>
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  onClick={() => setShowProfileModal(false)}
-                >
-                  {t('cancel')}
-                </button>
-                <button type="submit" className="btn btn-primary">
-                  {t('save')}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+          ) : (
+            <Notice kind="info">{t('buyer.analytics.empty')}</Notice>
+          )}
+        </section>
       )}
 
-      {/* Post Biomass Demand Modal */}
-      {showDemandModal && (
-        <div className="modal-overlay" onClick={() => setShowDemandModal(false)}>
-          <div className="modal-content" onClick={(e) => e.stopPropagation()} style={{ padding: '2rem' }}>
-            <h2 style={{ fontSize: '1.5rem', marginBottom: '0.5rem' }}>{t('postDemand')}</h2>
-            <p style={{ fontSize: '0.85rem', marginBottom: '1.5rem' }}>
-              Publish your biomass demand to the matching engine to connect with nearby agricultural farms.
-            </p>
+      {showProfileModal && (
+        <DialogFrame
+          labelledBy="fe06-profile-modal-heading"
+          onClose={() => setShowProfileModal(false)}
+          className="fe05-modal"
+        >
+          <h2 id="fe06-profile-modal-heading">
+            {profile ? t('editProfile') : t('setupProfile')}
+          </h2>
+          <p>{t('buyer.profile.modalDescription')}</p>
+          {profileError && <Notice kind="error">{profileError}</Notice>}
 
-            <form onSubmit={handleCreateDemand}>
+          <form onSubmit={handleSaveProfile}>
+            <div className="form-group">
+              <label className="form-label" htmlFor="buyer-company-name">
+                {t('companyName')}
+              </label>
+              <input
+                id="buyer-company-name"
+                type="text"
+                className="form-control"
+                value={profileForm.company_name}
+                onChange={(e) =>
+                  setProfileForm({ ...profileForm, company_name: e.target.value })
+                }
+                required
+              />
+            </div>
+
+            <div className="fe05-form-grid-two">
               <div className="form-group">
-                <label className="form-label">{t('biomassType')}</label>
-                <select
+                <label className="form-label" htmlFor="buyer-plant-lat">
+                  {t('plantLatitude')}
+                </label>
+                <input
+                  id="buyer-plant-lat"
+                  type="number"
+                  step="0.0001"
                   className="form-control"
-                  value={newDemand.biomass_type}
-                  onChange={(e) => setNewDemand({ ...newDemand, biomass_type: e.target.value })}
-                >
-                  {crops.map((c) => (
-                    <option key={c.id} value={c.crop_name}>
-                      {c.crop_name} (Residue ratio: {c.residue_ratio}x)
-                    </option>
-                  ))}
-                </select>
+                  value={profileForm.latitude}
+                  onChange={(e) =>
+                    setProfileForm({ ...profileForm, latitude: e.target.value })
+                  }
+                  required
+                />
               </div>
+              <div className="form-group">
+                <label className="form-label" htmlFor="buyer-plant-lon">
+                  {t('plantLongitude')}
+                </label>
+                <input
+                  id="buyer-plant-lon"
+                  type="number"
+                  step="0.0001"
+                  className="form-control"
+                  value={profileForm.longitude}
+                  onChange={(e) =>
+                    setProfileForm({ ...profileForm, longitude: e.target.value })
+                  }
+                  required
+                />
+              </div>
+            </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
-                <div className="form-group">
-                  <label className="form-label">{t('quantity')}</label>
-                  <input
-                    type="number"
-                    step="10"
-                    className="form-control"
-                    value={newDemand.required_quantity}
-                    onChange={(e) => setNewDemand({ ...newDemand, required_quantity: e.target.value })}
-                    required
-                  />
-                </div>
-                <div className="form-group">
-                  <label className="form-label">{t('offeredPrice')}</label>
-                  <input
-                    type="number"
-                    step="50"
-                    className="form-control"
-                    value={newDemand.offered_price}
-                    onChange={(e) => setNewDemand({ ...newDemand, offered_price: e.target.value })}
-                    required
-                  />
-                </div>
-              </div>
+            <div className="form-group">
+              <label className="form-label" htmlFor="buyer-contact">
+                {t('contact')}
+              </label>
+              <input
+                id="buyer-contact"
+                type="text"
+                className="form-control"
+                value={profileForm.contact_information}
+                onChange={(e) =>
+                  setProfileForm({
+                    ...profileForm,
+                    contact_information: e.target.value,
+                  })
+                }
+                required
+              />
+            </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
-                <div className="form-group">
-                  <label className="form-label">{t('startDate')}</label>
-                  <input
-                    type="date"
-                    className="form-control"
-                    value={newDemand.procurement_start}
-                    onChange={(e) => setNewDemand({ ...newDemand, procurement_start: e.target.value })}
-                    required
-                  />
-                </div>
-                <div className="form-group">
-                  <label className="form-label">{t('endDate')}</label>
-                  <input
-                    type="date"
-                    className="form-control"
-                    value={newDemand.procurement_end}
-                    onChange={(e) => setNewDemand({ ...newDemand, procurement_end: e.target.value })}
-                    required
-                  />
-                </div>
-              </div>
+            <div className="fe05-modal-actions">
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => setShowProfileModal(false)}
+              >
+                {t('cancel')}
+              </button>
+              <button type="submit" className="btn btn-primary">
+                {t('save')}
+              </button>
+            </div>
+          </form>
+        </DialogFrame>
+      )}
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', marginTop: '1.5rem' }}>
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  onClick={() => setShowDemandModal(false)}
-                >
-                  {t('cancel')}
-                </button>
-                <button
-                  type="submit"
-                  className="btn btn-warning"
-                  disabled={submittingDemand}
-                >
-                  {submittingDemand ? t('publishing') : t('publish')}
-                </button>
+      {showDemandModal && (
+        <DialogFrame
+          labelledBy="fe06-demand-modal-heading"
+          onClose={() => setShowDemandModal(false)}
+          className="fe05-modal"
+        >
+          <h2 id="fe06-demand-modal-heading">{t('postDemand')}</h2>
+          <p>{t('buyer.demand.modalDescription')}</p>
+          {demandError && <Notice kind="error">{demandError}</Notice>}
+
+          <form onSubmit={handleCreateDemand}>
+            <div className="form-group">
+              <label className="form-label" htmlFor="buyer-biomass-type">
+                {t('biomassType')}
+              </label>
+              <select
+                id="buyer-biomass-type"
+                className="form-control"
+                value={newDemand.biomass_type}
+                onChange={(e) =>
+                  setNewDemand({ ...newDemand, biomass_type: e.target.value })
+                }
+              >
+                {crops.map((c) => (
+                  <option key={c.id} value={c.crop_name}>
+                    {c.crop_name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="fe05-form-grid-two">
+              <div className="form-group">
+                <label className="form-label" htmlFor="buyer-required-qty">
+                  {t('quantity')}
+                </label>
+                <input
+                  id="buyer-required-qty"
+                  type="number"
+                  step="10"
+                  className="form-control"
+                  value={newDemand.required_quantity}
+                  onChange={(e) =>
+                    setNewDemand({
+                      ...newDemand,
+                      required_quantity: e.target.value,
+                    })
+                  }
+                  required
+                />
               </div>
-            </form>
-          </div>
-        </div>
+              <div className="form-group">
+                <label className="form-label" htmlFor="buyer-offered-price">
+                  {t('offeredPrice')}
+                </label>
+                <input
+                  id="buyer-offered-price"
+                  type="number"
+                  step="50"
+                  className="form-control"
+                  value={newDemand.offered_price}
+                  onChange={(e) =>
+                    setNewDemand({
+                      ...newDemand,
+                      offered_price: e.target.value,
+                    })
+                  }
+                  required
+                />
+              </div>
+            </div>
+
+            <div className="fe05-form-grid-two">
+              <div className="form-group">
+                <label className="form-label" htmlFor="buyer-start-date">
+                  {t('startDate')}
+                </label>
+                <input
+                  id="buyer-start-date"
+                  type="date"
+                  className="form-control"
+                  value={newDemand.procurement_start}
+                  onChange={(e) =>
+                    setNewDemand({
+                      ...newDemand,
+                      procurement_start: e.target.value,
+                    })
+                  }
+                  required
+                />
+              </div>
+              <div className="form-group">
+                <label className="form-label" htmlFor="buyer-end-date">
+                  {t('endDate')}
+                </label>
+                <input
+                  id="buyer-end-date"
+                  type="date"
+                  className="form-control"
+                  value={newDemand.procurement_end}
+                  onChange={(e) =>
+                    setNewDemand({
+                      ...newDemand,
+                      procurement_end: e.target.value,
+                    })
+                  }
+                  required
+                />
+              </div>
+            </div>
+
+            <div className="fe05-modal-actions">
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => setShowDemandModal(false)}
+              >
+                {t('cancel')}
+              </button>
+              <button
+                type="submit"
+                className="btn btn-primary"
+                disabled={submittingDemand}
+              >
+                {submittingDemand ? t('publishing') : t('publish')}
+              </button>
+            </div>
+          </form>
+        </DialogFrame>
       )}
     </div>
   );

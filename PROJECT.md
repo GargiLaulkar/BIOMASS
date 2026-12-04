@@ -23,7 +23,7 @@ The system is explicitly a prototype and decision-support application. It does n
 ```text
 ┌────────────────────────────────────────────────────────────────────┐
 │ React 19 + Vite frontend                                            │
-│ AuthView | FarmerDashboard | BuyerDashboard | Leaflet | Chart.js    │
+│ Farmer/Buyer Auth Pages | FarmerDashboard | BuyerDashboard | Leaflet │
 │ English / Hindi / Marathi UI resources via react-i18next            │
 └───────────────────────────────┬────────────────────────────────────┘
                                 │ JSON over HTTP; JWT Bearer token
@@ -57,7 +57,7 @@ The frontend calls existing REST endpoints through `frontend/src/services/api.js
 | Layer | Technology | Why it is used |
 | --- | --- | --- |
 | User interface | React 19, Vite | Component-based UI with fast local development and a small client-side deployment model. |
-| Styling | CSS custom properties, Inter | A tokenized agricultural palette makes the interface consistent and easy to revise without changing UI logic. |
+| Styling | CSS custom properties, Noto Sans / Noto Serif / Noto Sans Devanagari | A tokenized government-portal palette and self-hosted fonts make the interface consistent across English, Hindi, and Marathi. |
 | Internationalisation | i18next, react-i18next | Standard React i18n integration with persisted language preference and JSON resource files. |
 | Maps | Leaflet, React Leaflet | Open-source interactive maps for farms, facilities, popups, and search radii. |
 | Charts | Chart.js, react-chartjs-2 | Compact bar and doughnut visualisations for farm output and buyer demand. |
@@ -103,7 +103,7 @@ The availability window is currently the expected harvest date through 45 days a
 
 ### 5.4 GIS proximity
 
-`database/db.py` implements the Haversine formula with an Earth radius of 6,371 km and registers it as SQLite function `haversine`. GIS endpoints query buyers around a farm or farms around a buyer/coordinate, filter by a requested radius (default 50 km), and return rounded distances. Leaflet visualises these locations, using agriculture-themed farm and facility markers and optional radius rings.
+`database/db.py` implements the Haversine formula with an Earth radius of 6,371 km and registers it as SQLite function `haversine`. GIS endpoints query buyers around a farm or farms around a buyer, filter by a requested radius (default 50 km), and return straight-line distances. Leaflet visualises locations using numbered markers, a primary farm/facility square, a dashed radius ring, and a legend; buyer views plot only the buyer's facility without farm markers (`D-01`), though `GET /api/gis/nearby-farms` still returns full `FarmResponse` objects on the wire (`C-04` open).
 
 ### 5.5 Price and logistics estimation
 
@@ -157,25 +157,26 @@ The production path uses committed source data, documented in `docs/DATA_SOURCES
 7. Approximate temperature from season/state climate baselines.
 8. Derive target yield as `Production / Area`.
 
-The included processed manifest reports **48,214 rows** from 33 states/UTs. Its schema is:
+The included processed manifest reports **48,214 rows** from 33 states/UTs. Its 9-column schema is:
 
 | Field | Meaning |
 | --- | --- |
 | `state`, `district`, `crop`, `season` | Categorical model features. |
 | `area_ha`, `temperature_c`, `rainfall_mm` | Numeric model features. |
 | `yield_tons_per_ha` | Regression target. |
+| `year` | Integer harvest year (`1997–2015`, preserved for temporal evaluation only; not a model feature). |
 
 ### Model methodology and result
 
-`ml/training/train.py` performs a fixed 80/20 random split (`random_state=42`), one-hot encodes categorical features, leaves numeric features as pass-through, trains Linear Regression, Random Forest, and XGBoost candidates, and selects the highest-R² pipeline. The committed comparison report is:
+Only the crop-yield model is ML; biomass, pricing, transport cost, and matching are deterministic formulas. `ml/training/train.py` performs an 80/20 random split (`random_state=42`, `38,571` train / `9,643` test), and `ml/evaluation/evaluate_temporal.py` evaluates a temporal split (train `<= 2010`, `n=37,649`; test `2011–2015`, `n=10,565`). From `ml/evaluation/model_comparison.md`:
 
-| Model | MAE | RMSE | R² |
-| --- | ---: | ---: | ---: |
-| Linear Regression | 4.8819 | 9.5629 | 0.8186 |
-| Random Forest | 1.7841 | 5.7114 | 0.9353 |
-| XGBoost (selected) | 1.8917 | 5.5328 | 0.9393 |
+| Model | Random MAE | Random RMSE | Random R² | Temporal MAE | Temporal RMSE | Temporal R² |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Linear Regression | 5.0215 | 9.5255 | 0.8201 | 5.204791 | 9.968388 | 0.811556 |
+| Random Forest | 1.7821 | 5.7075 | 0.9354 | 2.251977 | 7.062927 | 0.905397 |
+| XGBoost (selected) | 1.8917 | 5.5328 | 0.9393 | 2.347282 | 6.862457 | 0.910692 |
 
-The winner is written to `ml/models/yield_model.pkl` and loaded lazily by `ml/inference.py`. The historical synthetic generator is retained only for test-fixture support; it is not used in the production training path.
+The selected pipeline is written to `ml/models/yield_model.pkl` with metadata in `ml/models/model_metadata.json` and loaded lazily by `ml/inference.py`. Per-crop temporal metrics and plausibility checks are in `ml/evaluation/per_crop_metrics.md`, `ml/evaluation/temporal_metrics.json`, and `ml/evaluation/yield_plausibility.md`. The legacy `ml/data/crop_yield_generated.csv` file was deleted under `DATA-06` (`D-04`), and `generate_agricultural_data()` in `train.py` is retained only for `tests/test_data_ingestion.py` fixtures.
 
 ## 7. Database schema overview
 
@@ -185,9 +186,9 @@ The winner is written to `ml/models/yield_model.pkl` and loaded lazily by `ml/in
 | `farms` | Farmer-owned geolocated farm; one-to-many with `farm_crops`, yield predictions, biomass predictions, and matches. |
 | `crops` | Crop name and biomass coefficients; referenced by farm crops. |
 | `farm_crops` | Crop plan for a farm: crop, season, cultivated area, harvest date. |
-| `weather_data` | Location/date/rainfall/temperature/humidity schema; currently not seeded or live-populated. |
-| `yield_predictions` | Persisted model yield values and version label per farm. |
-| `biomass_predictions` | Calculated tonnes, availability dates, confidence, and formula version per farm. |
+| `weather_data` | IMD district rainfall normals and seasonal/state temperature approximations loaded by `ml/data_ingestion/load_weather_db.py` (3,180 rows across 636 districts; not live weather). |
+| `yield_predictions` | Persisted model yield values and `model_version` per farm. |
+| `biomass_predictions` | Calculated tonnes, availability dates, `confidence` (`null`), `model_version`, `inputs_used_json`, and `uncertainty_json` per farm. |
 | `buyers` | Buyer facility profile linked one-to-one to a user. |
 | `buyer_demand` | Buyer procurement requirements, time period, quantity, and offer price. |
 | `matches` | Persisted farm-to-buyer recommendation, transport/economic values, score, and reason text. |
@@ -213,23 +214,23 @@ The winner is written to `ml/models/yield_model.pkl` and loaded lazily by `ml/in
 | GIS | `GET /api/gis/nearby-buyers` | Farm owner only (redacts non-owner buyer contact info; `radius_km` 1.0–100.0) |
 |  | `GET /api/gis/nearby-farms` | Buyer (owner profile only; `radius_km` 1.0–100.0) |
 
-FastAPI’s live API documentation is available at `/docs` while the backend is running with `APP_ENV=development`.
+FastAPI’s interactive OpenAPI documentation is available at `/docs` while the backend is running with `APP_ENV=development`.
 
 ## 9. Known limitations and assumptions
 
-- `WeatherData` is unpopulated. Runtime biomass inference falls back to 25°C and 500 mm rainfall.
-- Training temperature is a climatological approximation, not measured observed temperature.
-- Seeded farms, buyers, demand, residue coefficients, base prices, freight rate, fallback yield, score weights, and radius rules are prototype assumptions, not validated operational policy.
-- Price estimation is internal supply/demand arithmetic, not a live mandi or contract-price feed.
-- Password reset logs the token to the server console/stdout only when `APP_ENV=development` (never returned in HTTP responses); no email or OTP delivery is implemented.
-- Rate limiting and consumed reset-token JTI state are held in process-local memory; horizontal multi-worker deployments require Redis.
-- Frontend authentication state uses `localStorage` with 24-hour access tokens and no refresh-token rotation (`SEC-08` out of scope for Sprint 2).
-- SQLite tables are created automatically. There are no Alembic migrations, production backups, or PostGIS spatial indexes.
-- The prediction service stores the fixed yield version `random_forest_v1.0` and hardcoded `confidence=0.92`, while the committed training report selects XGBoost. This metadata and uncertainty inconsistency must be resolved before production use.
+- `ml/data_ingestion/load_weather_db.py` populates 3,180 rows across 636 districts, leaving 233 of 651 raw processed `(state, district)` pairs without a `WeatherData` row so runtime estimates there use `default_fallback` (`25.0 °C`, `500.0 mm`).
+- Training and runtime temperature is a seasonal/state climatological approximation, rainfall is an IMD district normal (not observed weather), and crop data ends in 2015.
+- Seeded farms/buyers/demands, residue coefficients (except Rice/Wheat CRR matching SSS-NIBE (MNRE) National Biomass Atlas crop-residue ratios, `https://nibe.res.in/english/pdf/Crops-CRR-and-CV.xlsx`, file accessed 2026-12-04; publication year not stated in the fetched file), base prices, freight rate, 4.0 t/ha fallbacks, score weights, 45-day window, and radius limits are project assumptions or design choices (`docs/DATA_INVENTORY.md`).
+- Pooled R² is inflated by sugarcane's scale, recent years (2011–2015) are under-predicted, the API's random-split 80% `uncertainty` interval is narrower than temporal residual spread, `confidence` is `null`, and cotton yield units are flagged as suspect (`ml/evaluation/yield_plausibility.md`).
+- `GET /api/gis/nearby-farms` still returns full `FarmResponse` records on the wire (`C-04` open) while the buyer UI shows only reduced fields; `phone` is validated on registration but not stored (`INT-02-1`).
+- Password reset logs tokens only to the server console when `APP_ENV=development` (no email/OTP); rate limiting and consumed reset-token JTI state are held in process-local memory; frontend auth stores 24-hour JWTs in `localStorage` without refresh-token rotation (`SEC-08`).
+- SQLite tables are created at startup without Alembic migrations, PostGIS spatial indexes, Dockerfiles, or CI workflows.
+
+See [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMITATIONS.md) for the full sourced list.
 
 ## 10. Testing coverage
 
-The repository includes **75 test cases** across `tests/test_bioplan.py`, `tests/test_data_ingestion.py`, `tests/test_authorization.py`, and `tests/test_security.py`. Coverage includes ML inference availability, transport and profit formulas, price estimation, match scoring, root/crop/auth/farm/buyer/prediction endpoints, GIS proximity, matching execution, JWT startup validation and token-type segregation, RBAC/IDOR/ownership denial, buyer contact redaction, rate limiting, seed environment gating, OWASP headers, raw-schema validation, missing-data policy, feature engineering, reproducibility, and isolation of the deprecated synthetic-data path.
+The repository includes **100 test cases** across `tests/test_bioplan.py`, `tests/test_data_ingestion.py`, `tests/test_authorization.py`, and `tests/test_security.py`. Coverage includes ML inference availability, transport and profit formulas, price estimation, match scoring, root/crop/auth/farm/buyer/prediction endpoints, `inputs_used`/`uncertainty`/`model_version` provenance, GIS proximity, matching execution, JWT startup validation and token-type segregation, RBAC/IDOR/ownership denial, buyer contact redaction, rate limiting, seed environment gating, OWASP headers, raw-schema validation, missing-data policy, feature engineering, reproducibility, and isolation of the deprecated synthetic-data path.
 
 Run them after installing Python dependencies:
 
@@ -278,4 +279,4 @@ Use `npm run build` to create a production frontend bundle and `npm run lint` fo
 9. Add a role-based administrator dashboard for data quality, user support, procurement oversight, and aggregate analytics.
 10. Extend current multilingual UI work with voice input/output in regional languages, subject to human-language review.
 11. Externalize rate-limiting/reset-token state to Redis and add audit trails, structured logs, health monitoring, alerts, and production deployment configuration.
-12. Align the persisted yield model-version label and honest uncertainty metadata with the actually deployed serialized pipeline (currently XGBoost in the comparison report).
+12. Replace the random-split API `uncertainty` interval with temporal-split residual intervals and resolve the cotton yield unit defect (`ml/evaluation/yield_plausibility.md`).

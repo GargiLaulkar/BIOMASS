@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, status
+import json
 from sqlalchemy.orm import Session
 from typing import Optional
 
@@ -36,7 +37,17 @@ def predict_biomass(request: BiomassPredictionRequest, db: Session = Depends(get
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=result["error"]
         )
-    return result["biomass_prediction"]
+    return {
+        "id": result["biomass_prediction"].id,
+        "farm_id": result["biomass_prediction"].farm_id,
+        "biomass_quantity": result["biomass_prediction"].biomass_quantity,
+        "availability_start": result["biomass_prediction"].availability_start,
+        "availability_end": result["biomass_prediction"].availability_end,
+        "confidence": result["biomass_prediction"].confidence,
+        "model_version": result["biomass_prediction"].model_version,
+        "inputs_used": result["inputs_used"],
+        "uncertainty": result["uncertainty"],
+    }
 
 @router.get("/{farm_id}", response_model=FarmPredictionDetail)
 def get_latest_prediction(farm_id: int, db: Session = Depends(get_db), current_user = Depends(get_current_user)):
@@ -74,6 +85,17 @@ def get_latest_prediction(farm_id: int, db: Session = Depends(get_db), current_u
         if crop:
             residue_ratio = crop.residue_ratio
             recovery_factor = crop.recovery_factor
+
+    if biomass is not None and getattr(biomass, "inputs_used_json", None):
+        try:
+            biomass.inputs_used = json.loads(biomass.inputs_used_json)
+        except (json.JSONDecodeError, TypeError):
+            biomass.inputs_used = None
+    if biomass is not None and getattr(biomass, "uncertainty_json", None):
+        try:
+            biomass.uncertainty = json.loads(biomass.uncertainty_json)
+        except (json.JSONDecodeError, TypeError):
+            biomass.uncertainty = None
 
     return FarmPredictionDetail(
         yield_prediction=yield_pred.predicted_yield if yield_pred else None,
