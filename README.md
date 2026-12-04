@@ -168,6 +168,7 @@ All protected routes require an `Authorization: Bearer <access_token>` header. A
 | | `/api/auth/login` | `POST` | Public | Legacy login endpoint; rate limited (5 failed/min per IP+email). |
 | | `/api/auth/forgot-password` | `POST` | Public | Rate limited (3 req/hr per IP); returns uniform 200 message without leaking token (logs to console only when `APP_ENV=development`). |
 | | `/api/auth/reset-password` | `POST` | Public | Rate limited (5 req/15min per IP); consumes single-use reset token, enforces password complexity, invalidates prior tokens via `pw_fp`. |
+| | `/api/auth/me` | `GET` | Authenticated | `get_current_user`; returns caller's own `UserResponse` (`id`, `name`, `email`, `role`, `phone`, `created_at`). |
 | **Farms** | `/api/farms` | `POST` | Farmer | `get_current_farmer` (buyers receive 403); creates farm under authenticated farmer. |
 | | `/api/farms` | `GET` | Farmer | `get_current_farmer` (buyers receive 403); returns only farms owned by authenticated farmer. |
 | | `/api/farms/{id}` | `GET` | Farmer (owner only) | `get_current_farmer` + ownership check (`farm.farmer_id == current_user.id`); returns 403 for non-owner farmers and buyers, 404 if missing. |
@@ -176,7 +177,7 @@ All protected routes require an `Authorization: Bearer <access_token>` header. A
 | | `/api/predictions/{farm_id}` | `GET` | Owner only | Requires authenticated farm owner (`get_current_user` + `farm.farmer_id == current_user.id`; non-owners/buyers get 403, 404 if farm missing). |
 | **Matching** | `/api/matching/{farm_id}` | `GET` | Owner only | Runs matching engine; requires authenticated farm owner (403 on non-owner/buyer). Returns unredacted matched buyer contact info (Decision D-02). |
 | **GIS** | `/api/gis/nearby-buyers` | `GET` | Owner only | Requires authenticated farm owner (403 on non-owner/buyer); `radius_km` bounded `1.0`–`100.0`; redacts non-owner buyer `contact_information`. |
-| | `/api/gis/nearby-farms` | `GET` | Buyer (owner only) | `get_current_buyer` (farmers receive 403); uses authenticated buyer's own profile (or verifies `buyer.user_id == current_user.id`); `radius_km` `1.0`–`100.0`. |
+| | `/api/gis/nearby-farms` | `GET` | Buyer (owner only) | `get_current_buyer` (farmers receive 403); bound to buyer's own profile; `radius_km` `1.0`–`100.0`; `D-01` redacts `farmer_id`/`farmer_name`/`farmer_contact` to `null` and rounds coordinates to 2 decimals (`location_approximate: true`) until an application is `accepted`. |
 | **Buyers & Demand** | `/api/buyers` | `POST` | Buyer | `get_current_buyer`; creates one industrial facility profile for authenticated buyer. |
 | | `/api/buyers/me` | `GET` | Buyer | `get_current_buyer`; returns authenticated buyer's profile. |
 | | `/api/buyers/{id}` | `GET` | Any user | `get_current_user`; returns buyer profile, redacting `contact_information` unless requester owns profile. |
@@ -185,6 +186,15 @@ All protected routes require an `Authorization: Bearer <access_token>` header. A
 | | `/api/demand` | `GET` | Any user | `get_current_user`; lists active demands, redacting nested buyer `contact_information` for non-owners. |
 | | `/api/demand/me` | `GET` | Buyer | `get_current_buyer`; lists demands for authenticated buyer. |
 | | `/api/demand/buyer/{buyer_id}` | `GET` | Any user | `get_current_user`; lists demands for `buyer_id`, redacting nested buyer `contact_information` for non-owners. |
+| **Procurement** | `/api/procurement/apply` | `POST` | Farmer (farm owner) | `get_current_farmer` + `farm.farmer_id == current_user.id`; stores `farmer_contact` (`null` if empty, no `User.phone` fallback). |
+| | `/api/procurement/applications/me` | `GET` | Farmer | `get_current_farmer`; lists caller's own applications. |
+| | `/api/procurement/requests/incoming` | `GET` | Buyer | `get_current_buyer`; lists incoming applications for caller's demands (`farmer_contact` is `null` until `accepted`). |
+| | `/api/procurement/applications/{app_id}/accept` | `POST` | Buyer (demand owner) | `get_current_buyer` + demand ownership; `pending -> accepted` only (`409` otherwise). |
+| | `/api/procurement/applications/{app_id}/reject` | `POST` | Buyer (demand owner) | `get_current_buyer` + demand ownership; `pending -> rejected` only (`409` otherwise). |
+| | `/api/procurement/slots` | `GET` | Authenticated | Buyers see own slots (with `farmer_contact`/farm details only after `accepted`); farmers see open `available` slots (without other farmers' contact/farm details) plus own slots. |
+| | `/api/procurement/slots` | `POST` | Authenticated | Validates `application_id` ownership/consistency if sent; buyers naming `farm_id` require an active application to own demand (`403`); farmers may book own farm without an application. |
+| | `/api/procurement/slots/{slot_id}/book` | `POST` | Farmer (farm owner) | `get_current_farmer` + `farm.farmer_id == current_user.id`; claims unassigned `available` slot (`available -> booked`). |
+| | `/api/procurement/slots/{slot_id}/confirm` | `POST` | Buyer (slot owner) | `get_current_buyer` + slot/demand ownership; `booked -> confirmed` only (`409` otherwise). |
 
 *(Note: `POST /api/auth/login-form-compat` is registered with `include_in_schema=False` for Swagger OAuth2 form compatibility and is intentionally omitted from `/openapi.json`; it is Public and rate-limited at 5 failed attempts/min per IP+email.)*
 
@@ -229,7 +239,7 @@ npm run lint
 npm run build
 ```
 
-The backend test suite (**100 tests**) covers authentication, farm/buyer flows, prediction persistence, transport/profit math, matching, GIS proximity, and the empirical-data preprocessing path.
+The backend test suite (**108 tests**) covers authentication, farm/buyer flows, prediction persistence, transport/profit math, matching, GIS proximity, procurement privacy (`INT-04`), and the empirical-data preprocessing path.
 
 ## Configuration
 
@@ -255,7 +265,7 @@ The backend test suite (**100 tests**) covers authentication, farm/buyer flows, 
 - Training and runtime temperature is a seasonal/state climatological approximation, and rainfall is a district normal, not observed weather; crop data ends in 2015.
 - Only crop yield is ML; residue coefficients (except Rice/Wheat CRR matching SSS-NIBE (MNRE) National Biomass Atlas crop-residue ratios, `https://nibe.res.in/english/pdf/Crops-CRR-and-CV.xlsx`, file accessed 2026-12-04; publication year not stated in the fetched file), base prices, freight rate, matching weights, 45-day window, and no-prediction fallbacks are project assumptions or design choices, and distances are straight-line Haversine.
 - Pooled R² is inflated by sugarcane's scale, recent years (2011–2015) are under-predicted, the API's random-split 80% `uncertainty` interval is narrower than temporal spread, and cotton yield units are unverified (`confidence` is `null`).
-- `GET /api/gis/nearby-farms` still returns full farm records on the wire (`C-04` open) while the buyer UI displays only reduced fields; `phone` is validated on registration but not stored; password reset logs tokens only to the dev console (`APP_ENV=development`); access tokens sit in `localStorage`; there are no Alembic migrations, Dockerfiles, or CI workflows.
+- `GET /api/gis/nearby-farms` returns reduced buyer-safe farm records (`farmer_id`/`farmer_name`/`farmer_contact` = `null` and 2-decimal coordinates with `location_approximate: true` per `D-01` until an application is `accepted`), while `farm_name` remains populated for `NearbyFarmsTable.jsx` and `BuyerDashboard.jsx`'s `#buyer-slot-farm` dropdown still reads `nearbyFarms` pending frontend alignment; `User.phone` is stored on role registration and returned via `/api/auth/me`, while procurement `farmer_contact` never falls back to `User.phone`; password reset logs tokens only to the dev console (`APP_ENV=development`); access tokens sit in `localStorage`; there are no Alembic migrations, Dockerfiles, or CI workflows.
 
 See [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMITATIONS.md) for the full sourced list.
 

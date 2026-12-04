@@ -56,13 +56,14 @@ This document articulates the platform's threat model, role-based access control
 | `/api/auth/buyer/login` | `POST` | ✅ | ❌ (401) | ✅ | Role check + rate limited (5 failed/min per IP+email) |
 | `/api/auth/forgot-password` | `POST` | ✅ | ✅ | ✅ | Rate limited (3/hr/IP); uniform 200 response |
 | `/api/auth/reset-password` | `POST` | ✅ | ✅ | ✅ | Rate limited (5/15min/IP); `StrictResetPasswordRequest` |
+| `/api/auth/me` | `GET` | ❌ (401) | ✅ (own user) | ✅ (own user) | `get_current_user`; returns authenticated user's own `UserResponse` (including `phone`) |
 | `/api/farms` | `POST` / `GET` | ❌ (401) | ✅ (own farms) | ❌ (403) | Enforced via `get_current_farmer` |
 | `/api/farms/{id}` | `GET` / `DELETE` | ❌ (401) | ✅ (own farm) | ❌ (403) | Enforced via `get_current_farmer` + ownership check (`403` / `404`) |
 | `/api/predictions/biomass` | `POST` | ❌ (401) | ✅ (own farm) | ❌ (403)* | `get_current_user` + `farm.farmer_id == current_user.id` (`403` / `404`) |
 | `/api/predictions/{farm_id}` | `GET` | ❌ (401) | ✅ (own farm) | ❌ (403)* | `get_current_user` + `farm.farmer_id == current_user.id` (`403` / `404`) |
 | `/api/matching/{farm_id}` | `GET` | ❌ (401) | ✅ (own farm) | ❌ (403)* | `get_current_user` + `farm.farmer_id == current_user.id` (`403` / `404`); unredacted buyer contact for matched farm owner (Decision D-02) |
 | `/api/gis/nearby-buyers` | `GET` | ❌ (401) | ✅ (own farm) | ❌ (403)* | `get_current_user` + `farm.farmer_id == current_user.id` (`403` / `404`); buyer contact redacted for non-owners |
-| `/api/gis/nearby-farms` | `GET` | ❌ (401) | ❌ (403) | ✅ (own profile) | Enforced via `get_current_buyer` + own buyer profile (`C-04` reduced farm payload planned) |
+| `/api/gis/nearby-farms` | `GET` | ❌ (401) | ❌ (403) | ✅ (own profile) | `get_current_buyer` + own profile (`C-04`/`D-01`: `farmer_id`, `farmer_name`, `farmer_contact` are `null` and coordinates rounded to 2 decimals with `location_approximate: true` until accepted application) |
 | `/api/buyers` | `POST` | ❌ (401) | ❌ (403) | ✅ | Enforced via `get_current_buyer` |
 | `/api/buyers/me` | `GET` | ❌ (401) | ❌ (403) | ✅ | Enforced via `get_current_buyer` |
 | `/api/buyers/{id}` | `GET` | ❌ (401) | ✅ (Redacted) | ✅ (Redacted / Full) | `get_current_user`; redacts `contact_information` for non-owners |
@@ -71,6 +72,15 @@ This document articulates the platform's threat model, role-based access control
 | `/api/demand` | `GET` | ❌ (401) | ✅ (Redacted) | ✅ (Redacted / Full) | `get_current_user`; redacts nested buyer `contact_information` for non-owners |
 | `/api/demand/me` | `GET` | ❌ (401) | ❌ (403) | ✅ | Enforced via `get_current_buyer` |
 | `/api/demand/buyer/{buyer_id}`| `GET` | ❌ (401) | ✅ (Redacted) | ✅ (Redacted / Full) | `get_current_user`; redacts nested buyer `contact_information` for non-owners |
+| `/api/procurement/apply` | `POST` | ❌ (401) | ✅ (own farm) | ❌ (403) | `get_current_farmer` + `farm.farmer_id == current_user.id` (`403`/`404`); stores `farmer_contact` if provided (`null` if empty; no `User.phone` fallback) |
+| `/api/procurement/applications/me` | `GET` | ❌ (401) | ✅ (own apps) | ❌ (403) | `get_current_farmer`; lists caller's own applications (`farmer_contact` visible to owning farmer only) |
+| `/api/procurement/requests/incoming` | `GET` | ❌ (401) | ❌ (403) | ✅ (own demands) | `get_current_buyer`; `farmer_contact` is `null` while `pending`/`rejected`, visible only after `accepted` (`D-02`) |
+| `/api/procurement/applications/{app_id}/accept` | `POST` | ❌ (401) | ❌ (403) | ✅ (own demand) | `get_current_buyer` + demand buyer ownership (`403`/`404`); only `pending -> accepted` (`409` otherwise) |
+| `/api/procurement/applications/{app_id}/reject` | `POST` | ❌ (401) | ❌ (403) | ✅ (own demand) | `get_current_buyer` + demand buyer ownership (`403`/`404`); only `pending -> rejected` (`409` otherwise) |
+| `/api/procurement/slots` | `GET` | ❌ (401) | ✅ (open + own) | ✅ (own facility) | `get_current_user`; `farmer_contact` and farm details hidden from other farmers and hidden from buyers until `accepted` (`D-02`) |
+| `/api/procurement/slots` | `POST` | ❌ (401) | ✅ (own farm) | ✅ (own facility) | `get_current_user`; validates `application_id` if sent (`404`/`403`/`400`); buyer naming `farm_id` requires active application to own demand (`403`); hides `farmer_contact`/farm details unless `accepted`; farmer may book own farm without prior application |
+| `/api/procurement/slots/{slot_id}/book` | `POST` | ❌ (401) | ✅ (own farm) | ❌ (403) | `get_current_farmer` + `farm.farmer_id == current_user.id` (`403`/`404`); only `available -> booked` (`400`/`409`) |
+| `/api/procurement/slots/{slot_id}/confirm` | `POST` | ❌ (401) | ❌ (403) | ✅ (own slot) | `get_current_buyer` + slot/demand buyer ownership (`403`/`404`); only `booked -> confirmed` (`409` otherwise) |
 
 *\*Note on farm-scoped routes (`/api/predictions/*`, `/api/matching/*`, `/api/gis/nearby-buyers`):* these routes depend on `get_current_user` (not `get_current_farmer`) and check `farm.farmer_id != current_user.id` (`403`), returning `404` if `farm_id` does not exist. Because only farmers can create farms (`POST /api/farms` requires `get_current_farmer`), buyers cannot own a farm and receive `403` for any existing farm ID (or `404` for a non-existent ID).
 
@@ -109,7 +119,7 @@ This document articulates the platform's threat model, role-based access control
   - Minimum length: 10 characters
   - Maximum size: 72 bytes (preventing bcrypt truncation)
   - Character composition: Must contain at least one ASCII letter and at least one numeric digit.
-- **Phone Validation:** Validated via regex `^[6-9]\d{9}$` on `FarmerRegisterRequest` and `BuyerRegisterRequest` (accepted on input, not currently persisted in `User`).
+- **Phone Validation & Storage (`INT-04` updated):** Validated via regex `^[6-9]\d{9}$` on `FarmerRegisterRequest` and `BuyerRegisterRequest`, persisted in `User.phone` (`database/models.py`), and returned to the owning user via `UserResponse` (`/api/auth/me` and registration responses). Procurement `farmer_contact` never falls back to `User.phone` (`null` when omitted/empty) and is exposed only to the owning farmer and, after `accepted` status, to the target buyer (`D-02`).
 
 ### 4.5 SEC-07: In-Memory Rate Limiting
 - **Proxy Handling:** `X-Forwarded-For` is ignored unless `TRUST_PROXY=true`.
@@ -143,3 +153,16 @@ This document articulates the platform's threat model, role-based access control
 ### 5.2 Token Storage in Browsers (SEC-08 Recommendation)
 - **Current State:** JWTs are returned in response bodies for SPA local storage/memory handling.
 - **Recommended Evolution:** Transition to `httpOnly`, `Secure`, `SameSite=Lax` cookies with a short-lived access token (15 mins) and a server-side rotated refresh token family.
+
+---
+
+<!-- INT-04 -->
+## 6. Procurement & GIS Privacy Hardening (`INT-04`)
+
+- **GIS Reduced Farm Payload (`D-01`):** `GET /api/gis/nearby-farms` (`backend/app/api/gis.py`, `NearbyFarmSummary` in `backend/app/schemas/schemas.py`) returns `farmer_id: null`, `farmer_name: null`, `farmer_contact: null`, coordinates rounded to 2 decimal places, and `location_approximate: true` until the farmer has an `accepted` application on one of the calling buyer's demands. Exact coordinates, `farmer_id`, `farmer_name`, and `farmer_contact` are revealed only after acceptance.
+- **Procurement Contact & State Isolation (`D-02`):**
+  - `application_id` passed to `POST /api/procurement/slots` is validated for existence (`404`), caller ownership (`403`), and demand/farm consistency (`400`).
+  - Buyers creating slots with `farm_id` must have an active (`pending` or `accepted`) application from that farm to one of the buyer's demands (`403` otherwise); responses hide `farmer_contact`, `farmer_name`, and farm details unless the application is `accepted`.
+  - Farmers may create slots for their own farm or claim open slots without a prior application, with strict `farm.farmer_id == current_user.id` checks; `GET /api/procurement/slots` never exposes `farmer_contact` or farm details on open slots to other farmers.
+  - Application transitions allow only `pending -> accepted` and `pending -> rejected` (`409` otherwise); slot confirmation allows only `booked -> confirmed` (`409` otherwise).
+  - Verified by `tests/test_procurement_privacy.py` (7 tests) within the 108-test backend suite.

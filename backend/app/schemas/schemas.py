@@ -352,3 +352,20 @@ class ProcurementSlotResponse(BaseModel):
 
     class Config:
         from_attributes = True
+
+
+# --- INT-04: Reduced buyer-safe GIS farm payload (D-01) ---
+class NearbyFarmSummary(BaseModel):
+    id: int
+    farmer_id: Optional[int] = None
+    farm_name: str
+    latitude: float
+    longitude: float
+    location_approximate: bool = True
+    district: str
+    state: str
+    farm_crops: List[FarmCropResponse] = []
+    biomass_predictions: List[BiomassPredictionResponse] = []
+
+    class Config:
+        from_attributes = True

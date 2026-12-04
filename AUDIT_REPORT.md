@@ -1,7 +1,7 @@
 # BIOMASS Project — Complete Read-Only Audit Report
 
 **Audit Date:** 2026-12-04
-**Project Path:** D:\AI-DS\SEM-5\EDI_FINAL\BIOMASS
+**Project Path:** Repository root (`BIOMASS/`)
 **Auditor:** Kilo Code (read-only verification)
 
 ---
@@ -10,8 +10,8 @@
 
 | Item | Value |
 |------|-------|
-| **Actual Project Path** | D:\AI-DS\SEM-5\EDI_FINAL\BIOMASS |
-| **Git Repository Root** | D:\AI-DS\SEM-5\EDI_FINAL\BIOMASS |
+| **Actual Project Path** | Repository root (`BIOMASS/`) |
+| **Git Repository Root** | Repository root (`BIOMASS/`) |
 | **Repository Name** | BIOMASS (confirmed via git remote/origin) |
 | **Current Branch** | `main` |
 | **Latest Commit** | `d6dcdfa` — "Merge pull request #4 from GargiLaulkar/m1/int-02-docs" |
@@ -23,7 +23,7 @@
 BIOMASS/
 ├── backend/
 │   ├── app/
-│   │   ├── api/           # 7 routers: auth, crops, farms, buyers, gis, matching, predictions
+│   │   ├── api/           # 8 routers: auth, crops, farms, buyers, gis, matching, predictions, procurement
 │   │   ├── services/      # biomass.py
 │   │   ├── matching/      # engine.py
 │   │   ├── pricing/       # estimate.py
@@ -38,7 +38,7 @@ BIOMASS/
 │   │   ├── pages/         # 7 pages (Landing, Login, Register, Reset)
 │   │   ├── services/      # api.js, validation.js
 │   │   ├── context/       # AuthContext.jsx
-│   │   ├── locales/       # en.json, hi.json, mr.json (411 keys each)
+│   │   ├── locales/       # en.json, hi.json, mr.json (505 keys each)
 │   │   ├── App.jsx, main.jsx, index.css
 │   ├── package.json, vite.config.js
 │   └── ...
@@ -51,8 +51,8 @@ BIOMASS/
 │   └── data/
 ├── database/
 │   ├── models.py, db.py, seed/seed.py
-├── tests/ (4 files, 100 tests)
-├── docs/ (12 markdown files)
+├── tests/ (5 files, 108 tests)
+├── docs/ (11 markdown files)
 └── requirements.txt, README.md, PROJECT.md
 ```
 
@@ -67,7 +67,7 @@ BIOMASS/
 | **INT-02-3** | Prediction intervals + crop yield calculations | `ml/inference.py::get_yield_uncertainty`, `backend/app/services/biomass.py` | ✅ **VERIFIED COMPLETE** | ✅ **VERIFIED COMPLETE** | Returns per-crop 80% holdout residual quantile intervals; biomass uncertainty derived by scaling |
 | **DATA-01** | Weather loader + inputs provenance | `ml/data_ingestion/load_weather_db.py`, `backend/app/services/biomass.py` | ✅ **VERIFIED COMPLETE** | ✅ **VERIFIED COMPLETE** | Loads 3,180 rows across 636 districts; `inputs_used.source` = `district_normal` or `default_fallback` |
 | **FE-01** | Government-portal design system (CSS tokens) | `frontend/src/index.css` (1224 lines) | ✅ **VERIFIED COMPLETE** | ✅ **VERIFIED COMPLETE** | 90+ CSS custom properties defined; palette, spacing, typography, legacy aliases |
-| **FE-02** | Self-hosted Noto fonts + i18n (EN/HI/MR) | `frontend/src/i18n.js`, `frontend/src/locales/*.json`, `package.json` | ✅ **VERIFIED COMPLETE** | ✅ **VERIFIED COMPLETE** | `@fontsource/noto-sans`, `noto-sans-devanagari`, `noto-serif`; 411 keys × 3 locales |
+| **FE-02** | Self-hosted Noto fonts + i18n (EN/HI/MR) | `frontend/src/i18n.js`, `frontend/src/locales/*.json`, `package.json` | ✅ **VERIFIED COMPLETE** | ✅ **VERIFIED COMPLETE** | `@fontsource/noto-sans`, `noto-sans-devanagari`, `noto-serif`; 505 keys × 3 locales |
 | **FE-01/FE-02** | PublicLayout | `frontend/src/layouts/PublicLayout.jsx` | ✅ **VERIFIED COMPLETE** | ✅ **VERIFIED COMPLETE** | UtilityBar, tricolour strip, public header/menu, notice banner, SiteFooter |
 | **FE-01/FE-02** | AuthLayout | `frontend/src/layouts/AuthLayout.jsx` | ✅ **VERIFIED COMPLETE** | ✅ **VERIFIED COMPLETE** | UtilityBar, auth header, Sidebar, Breadcrumb, Outlet with context, SiteFooter |
 | **FE-01/FE-02** | Sidebar | `frontend/src/components/Sidebar.jsx` | ✅ **VERIFIED COMPLETE** | ✅ **VERIFIED COMPLETE** | Role-aware nav (6 farmer + 4 buyer items), active state, footer with user/role/logout |
@@ -84,7 +84,7 @@ BIOMASS/
 | **FE-05** | Farmer dashboard redesign | `frontend/src/components/FarmerDashboard.jsx` (361 lines) | ✅ **VERIFIED COMPLETE** | ✅ **VERIFIED COMPLETE** | 6 sections: summary grid, portfolio table, prediction, matches, GIS map, analytics |
 | **FE-06** | Buyer dashboard | `frontend/src/components/BuyerDashboard.jsx` (686 lines) | ✅ **VERIFIED COMPLETE** | ✅ **VERIFIED COMPLETE** | 7 sections: summary, profile, demands, nearby farms, GIS map, analytics, modals |
 | **FE-07** | Biomass map | `frontend/src/components/BiomassMap.jsx` (323 lines) | ✅ **VERIFIED COMPLETE** | ✅ **VERIFIED COMPLETE** | Leaflet + react-leaflet; primary/result markers, radius circles, popups, keyboard accessibility |
-| **FE-08** | Translation parity (EN/HI/MR) | `frontend/src/locales/en.json`, `hi.json`, `mr.json` | ✅ **VERIFIED COMPLETE** | ✅ **VERIFIED COMPLETE** | All 3 files have 411 identical keys; verified line-by-line |
+- **Translation parity (EN/HI/MR)** | `frontend/src/locales/en.json`, `hi.json`, `mr.json` | ✅ **VERIFIED COMPLETE** | ✅ **VERIFIED COMPLETE** | All 3 files have 505 identical keys; verified line-by-line |
 | **FE-09** | Accessibility + keyboard navigation | `frontend/src/components/DialogFrame.jsx`, `BiomassMap.jsx`, CSS | ✅ **VERIFIED COMPLETE** | ✅ **VERIFIED COMPLETE** | Focus trapping, Escape-to-close, focus restoration, ARIA labels, SR-only announcements |
 | **FE-09** | Text-size controls | `frontend/src/components/UtilityBar.jsx`, `index.css` | ✅ **VERIFIED COMPLETE** | ✅ **VERIFIED COMPLETE** | `data-text-size` on `<html>`, `rem`-based scaling, localStorage persistence |
 | **DATA-05** | Assumption register + citations | `docs/DATA_INVENTORY.md`, `backend/app/*`, `database/seed/seed.py` | ✅ **VERIFIED COMPLETE** | ✅ **VERIFIED COMPLETE** | 42 inventoried assumptions with file:line references; SSS-NIBE citations for Rice/Wheat |
@@ -105,19 +105,19 @@ BIOMASS/
 ### ✅ Implemented & Working
 - **Design System**: Complete government-portal CSS token system in `index.css` (1224 lines) with 90+ custom properties, legacy aliases, responsive breakpoints, focus styles, reduced-motion support
 - **Layouts**: `PublicLayout` (landing, auth pages) and `AuthLayout` (dashboards) with UtilityBar, Sidebar, Breadcrumb, SiteFooter
-- **Internationalization**: 411 translation keys × 3 languages (EN/HI/MR) with `i18next` + `react-i18next`; `html[lang]` sync, Devanagari fonts self-hosted
+- **Internationalization**: 505 translation keys × 3 languages (EN/HI/MR) with `i18next` + `react-i18next`; `html[lang]` sync, Devanagari fonts self-hosted
 - **Pages**: LandingPage (5 sections), FarmerLogin/Register, BuyerLogin/Register, ForgotPassword, ResetPassword — all using `LoginForm`/`RegisterForm` components
 - **Farmer Dashboard**: 6-section layout (summary, portfolio, prediction, matches, GIS, analytics) with modals for farm creation, geocoding via Nominatim
 - **Buyer Dashboard**: 7-section layout (summary, profile, demands, nearby farms, GIS, analytics) with modals for profile/demand creation
 - **BiomassMap**: Leaflet map with primary/result markers, radius circles, keyboard-accessible markers, SR-only announcements, popup details
 - **Components**: `DialogFrame` (focus trap, Escape-close, focus restore), `Notice`, `PredictionSummary`, `NearbyBuyersTable`, `NearbyFarmsTable`, `MapLegend`
 - **API Integration**: `ApiService` class with token management, typed endpoints for all backend routes
-- **Build**: `npm run build` succeeds (792 KB JS, 53 KB CSS), `npm run lint` passes (0 errors, 8 warnings)
+- **Build**: `npm run build` succeeds (847.99 kB JS, 55.30 kB CSS), `npm run lint` passes (0 errors, 1 warning)
 
 ### ⚠️ Issues / Incomplete
 | Issue | Location | Severity |
 |-------|----------|----------|
-| 8 oxlint warnings (unused vars, effect dependencies, impure Date.now) | `FarmerDashboard.jsx` (5), `BuyerDashboard.jsx` (2), `AuthContext.jsx` (1) | Low |
+| 1 oxlint warning (`react(only-export-components)`) | `AuthContext.jsx` (1) | Low |
 | Unused legacy files remain | `Navbar.jsx`, `App.css`, `patch_translations.py`, `assets/hero.png`, `react.svg`, `vite.svg` | Low |
 | `frontend/README.md` not updated | `frontend/README.md` | Low |
 | 4 high-severity npm vulnerabilities | `package-lock.json` | Medium |
@@ -130,7 +130,7 @@ BIOMASS/
 ## 4. BACKEND & ML STATUS
 
 ### ✅ Implemented & Working
-- **FastAPI App**: `backend/app/main.py` with security headers, CORS, global error sanitization, 7 routers
+- **FastAPI App**: `backend/app/main.py` with security headers, CORS, global error sanitization, 8 routers
 - **Authentication**: JWT with `type=access`/`password_reset`, `pw_fp` binding, bcrypt, role-separated endpoints (`/farmer/*`, `/buyer/*`), in-memory rate limiting (login/forgot/reset/register)
 - **Prediction Endpoint**: `/api/predictions/biomass` — validates ownership, calls `calculate_biomass_prediction`, returns `inputs_used`, `uncertainty`, `model_version`, `confidence=null`
 - **ML Inference**: `ml/inference.py` loads XGBoost pipeline from `yield_model.pkl`, validates library versions, provides `get_yield_uncertainty` (per-crop 80% holdout residual quantiles)
@@ -176,32 +176,27 @@ BIOMASS/
 
 ## 6. TEST RESULTS
 
-### Python Test Suite (pytest) — **100 PASSED**
+### Python Test Suite (pytest) — **108 PASSED**
 ```
 tests/test_authorization.py        24 tests  ✅ PASSED
-tests/test_bioplan.py              25 tests  ✅ PASSED
-tests/test_data_ingestion.py       39 tests  ✅ PASSED
-tests/test_security.py             12 tests  ✅ PASSED
+tests/test_bioplan.py              18 tests  ✅ PASSED
+tests/test_data_ingestion.py       43 tests  ✅ PASSED
+tests/test_procurement_privacy.py   7 tests  ✅ PASSED
+tests/test_security.py             16 tests  ✅ PASSED
 ---------------------------------------------------
-Total: 100 tests, 0 failed, 160 warnings (deprecation only)
-Duration: 94.32s
+Total: 108 tests, 0 failed
 ```
 
-### Frontend Lint (oxlint) — **0 ERRORS, 8 WARNINGS**
+### Frontend Lint (oxlint) — **0 ERRORS, 1 WARNING**
 ```
-src/context/AuthContext.jsx:149          react(only-export-components)
-src/components/BuyerDashboard.jsx:136    react(set-state-in-effect), react-hooks(exhaustive-deps)
-src/components/FarmerDashboard.jsx:47    react(purity) - Date.now()
-src/components/FarmerDashboard.jsx:66    react(immutability)
-src/components/FarmerDashboard.jsx:76    react(set-state-in-effect), react-hooks(exhaustive-deps)
-src/components/FarmerDashboard.jsx:78    eslint(no-unused-vars) - farmObj
+src/context/AuthContext.jsx:187          react(only-export-components)
 ```
 
 ### Frontend Build (Vite) — **SUCCESS**
 ```
 dist/index.html                    0.61 kB
-dist/assets/index-DaGFtEgi.js      792.22 kB (gz: 235.27 kB)
-dist/assets/index-LQngXunW.css     53.22 kB (gz: 12.90 kB)
+dist/assets/index-CZBHY33Q.js      847.99 kB (gz: 245.54 kB)
+dist/assets/index-4RqhETDc.css     55.30 kB (gz: 13.40 kB)
 + 60+ font assets (Noto self-hosted)
 Warning: chunk > 500 kB (consider code-splitting)
 ```
@@ -359,9 +354,9 @@ d6dcdfa Merge pull request #4 from GargiLaulkar/m1/int-02-docs
 | **Data** | 233 district pairs without weather | Default fallback (25°C/500mm) used silently | `KNOWN_LIMITATIONS.md` (a.10) |
 | **Data** | Cotton yield units unverified | Model may be trained on wrong unit | `yield_plausibility.md` |
 | **Data** | Temporal intervals narrower than reality | Uncertainty intervals optimistic | `model_comparison.md` (per-crop comparison) |
-| **Frontend** | 8 oxlint warnings | Potential bugs (unused vars, stale closures) | `npm run lint` output |
+| **Frontend** | 1 oxlint warning | Low code-quality warning (`AuthContext.jsx`) | `npm run lint` output |
 | **Frontend** | 4 high npm vulnerabilities | Supply chain risk | `npm audit` |
-| **Build** | JS chunk 792 KB (>500 KB warning) | Slow initial load | `npm run build` output |
+| **Build** | JS chunk 847.99 kB (>500 KB warning) | Slow initial load | `npm run build` output |
 | **Schema** | No Alembic migrations | Breaking schema changes require manual DB reset | `backend/app/main.py` |
 | **Schema** | `phone` field lost | User expectation mismatch | `schemas.py` validation vs model |
 | **Tests** | No frontend tests | Regression risk on UI changes | `package.json` |
@@ -371,7 +366,7 @@ d6dcdfa Merge pull request #4 from GargiLaulkar/m1/int-02-docs
 ## 10. FINAL MIGRATION VERDICT
 
 ### ❓ Is the original EDI_FINAL/BIOMASS folder containing the existing development work?
-**YES** — The workspace at `D:\AI-DS\SEM-5\EDI_FINAL\BIOMASS` is the exact project root with all development history. Git confirms this is the BIOMASS repository on branch `main` with commit `d6dcdfa`.
+**YES** — The repository root (`BIOMASS/`) is the exact project root with all development history. Git confirms this is the BIOMASS repository on branch `main` with commit `d6dcdfa` (subsequently updated by `ab5a042`).
 
 ### ❓ Are the previous Claude changes present in the current workspace?
 **YES, OVERWHELMINGLY** — All major task groups from the previous development sessions are **implemented and verified**:
@@ -391,7 +386,7 @@ d6dcdfa Merge pull request #4 from GargiLaulkar/m1/int-02-docs
 | SEC-01/02/05/07/09 (Auth hardening) | ✅ Complete |
 
 ### ❓ Is the project ready to continue development in Kilo Code?
-**YES, WITH CAVEATS** — The codebase is **functional and tested** (100 backend tests pass, frontend builds, both servers start). However, the following **must be addressed before production/evaluation**:
+**YES, WITH CAVEATS** — The codebase is **functional and tested** (108 backend tests pass, frontend builds, both servers start). However, the following **must be addressed before production/evaluation**:
 
 | Blocker | Required Action |
 |---------|-----------------|
@@ -438,9 +433,9 @@ d6dcdfa Merge pull request #4 from GargiLaulkar/m1/int-02-docs
 
 ## SUMMARY
 
-**The BIOMASS project in `D:\AI-DS\SEM-5\EDI_FINAL\BIOMASS` is a genuine, working codebase containing all major development work from previous Claude/Antigravity sessions.** 
+**The BIOMASS project at the repository root (`BIOMASS/`) is a genuine, working codebase containing all major development work from previous Claude/Antigravity sessions.** 
 
-- **100 backend tests pass**
+- **108 backend tests pass**
 - **Frontend builds and lints (0 errors)**
 - **Both servers start and serve requests**
 - **All 10 major task groups are implemented**

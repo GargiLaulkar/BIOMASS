@@ -190,14 +190,18 @@ Also done by Member 1: full architecture/security/data audit, master specificati
 | SEC-10 | **DONE** | `3ccfe05`, `272bfa7`, and updated in `INT-02` to match `/openapi.json` and code (`docs/SECURITY.md`, `README.md`) |
 | SEC-12 | **DONE (seed & tests)** | `d60127e`, `ab8921c`, `99509f6` (`P6`); proved by `tests/test_security.py`: `test_seed_skips_accounts_when_app_env_missing`, `test_seed_skips_accounts_when_seed_password_missing` (frontend demo UI open under `FE-04`) |
 | P1–P10 | **DONE** | `99509f6` (merged in `5697ab1`); proved by `tests/test_security.py` (`test_env_example_jwt_secret_rejected`, `test_missing_app_env_treated_as_production_in_main`, `test_seed_skips_*`, `test_csp_omitted_on_docs_in_development_only`) and `tests/test_authorization.py` (`test_p2_*`, `test_p3_*`, `test_p4_*`, `test_p5_*`, `test_p7_*`, `test_p8_*`, `test_p10_*`) |
+| INT-04 (Defects 1–5, 7) | **DONE (backend & tests)** | Branch `m1/int-04-fix-procurement-privacy`; proved by `tests/test_procurement_privacy.py` (7 tests) and standalone `tests/test_bioplan.py` (18 tests): buyer slot creation requires active farm application to own demand; `application_id` validated for existence/ownership/consistency; `farmer_contact` hidden from other farmers and from buyers until `accepted` (no `User.phone` fallback); `GET /api/gis/nearby-farms` returns `null` for `farmer_id`, `farmer_name`, `farmer_contact` and 2-decimal rounded coordinates (`location_approximate: true`) until `accepted` (`D-01`/`D-02`); strict `pending -> accepted/rejected` and `booked -> confirmed` state checks (`409`); `tests/test_bioplan.py` sets test `JWT_SECRET` for standalone runs. |
 
 ### 6.2 Open issues (Member 3 unless noted)
 
 | ID | Severity | Finding | Owner |
 |---|---|---|---|
 | SEC-08 | Medium (Out of scope) | 24 h access token in `localStorage`, no refresh/revocation — stays OPEN and out of scope per `D-03` (record as paper limitation) | Out of scope (`D-03`) |
-| C-04 | High | `GET /api/gis/nearby-farms` still returns full `FarmResponse` instead of reduced buyer payload (`D-01`); deferred for joint backend + frontend update | M3 (backend + frontend) |
-| INT-02-1 | Medium | `phone` is accepted and validated on `FarmerRegisterRequest`/`BuyerRegisterRequest` (`schemas.py`), but not stored on `User` (`database/models.py`) or returned in `UserResponse` | M3 (`database/models.py`, then API) |
+| INT-04-FE-1 | Medium | `frontend/src/components/BuyerDashboard.jsx` `#buyer-slot-farm` ("Assign to farmer") dropdown (`L621–638`) still populates from `nearbyFarms` instead of accepted `incomingApps` and does not send `application_id` or require `demand_id`; selecting an unaccepted nearby farm fails (`403`) on `POST /api/procurement/slots`. | M3 (frontend) |
+| INT-04-FE-2 | Info | `frontend/src/components/BuyerDashboard.jsx` incoming-applications table (`L554`) showed `farmer_contact` on `pending` rows; backend now returns `null` before acceptance, so the UI renders `"Not available"`. | M3 (verify UI) |
+| INT-04-Q1 | Low | Open question: `GET /api/gis/nearby-farms` keeps `farm.farm_name` populated for `NearbyFarmsTable.jsx` and D-01 compatibility, though a farm name could indirectly identify a person. | M1 / M3 |
+| C-04 | **PARTIAL** (D-01 backend done) | `GET /api/gis/nearby-farms` now returns `NearbyFarmSummary` (`backend/app/api/gis.py`, `backend/app/schemas/schemas.py`) with `farmer_id`/`farmer_name`/`farmer_contact` = `null` and 2-decimal coordinates (`location_approximate: true`) until accepted; `farm_name` and frontend-compatible nested keys remain until Member 3 frontend alignment. | M3 (frontend alignment) |
+| INT-02-1 | **DONE** (`ab5a042`) | `User.phone` is stored on `User` (`database/models.py`) and returned in `UserResponse` (`/api/auth/me` and registration responses); procurement `farmer_contact` never falls back to `User.phone` (`INT-04`). | Done |
 | INT-02-2 | Medium | Reset-token replay set (`_used_reset_token_jtis`) and rate-limit buckets (`auth.py`) use per-process in-memory state; multi-worker deployments need external store (e.g. Redis) | M3 (infra) |
 | INT-02-3 | Medium | `ml/training/train.py` silently falls back (`XGBRegressor = None` at `eabfccc`) if `xgboost`/OpenMP fails to load, and `tests/test_bioplan.py` yield lower-bound assertion was loosened `3.0` -> `2.0` (`ab8921c`) | M3 |
 | DATA-01 | High | `WeatherData` table is never populated; `services/biomass.py` silently uses 25 °C / 500 mm (contract `C-03`) | M3 |
@@ -431,14 +435,14 @@ K. REPORT BACK: per Section 10.1.
 
 | ID | Recommended default | Status |
 |---|---|---|
-| D-01 | reduced buyer payload (district, crop, biomass, distance; no farmer id or exact coordinates) | **RECOMMENDED** |
-| D-02 | buyer contact visible only to owner and matched farmers | **DECIDED** |
+| D-01 | Buyers see only a reduced farm payload (district, state, crop, estimated biomass, distance; plus `farm.id`/`farm.farm_name` for frontend compatibility; `farmer_id`/`farmer_name`/`farmer_contact` = `null`, coordinates rounded to 2 decimals with `location_approximate: true`) until the farmer has applied to that buyer's demand and the buyer has accepted. Exact coordinates, farmer id, name, and contact only after acceptance. | **DECIDED** (`INT-04`) |
+| D-02 | A farmer's phone/contact is visible only to the buyer whose demand the farmer applied to, after acceptance, and to the farmer (and buyer contact visible only to owner and matched farmers). | **DECIDED** (`INT-04`) |
 | D-03 | keep current access token, SEC-08 out of scope, record as paper limitation | **RECOMMENDED** |
 | D-04 | delete `ml/data/crop_yield_generated.csv` if no test uses it, otherwise label "test only" | **RECOMMENDED** |
 | D-05 | dev-only console reset delivery, SMTP later, never fake | **RECOMMENDED** |
 | D-06 | keep tricolour strip with disclaimer | **RECOMMENDED** |
 
-*(Only `D-02` is `DECIDED`; `D-01` and `D-03`–`D-06` remain `RECOMMENDED` pending team lead confirmation.)*
+*(Only `D-01` and `D-02` are `DECIDED`; `D-03`–`D-06` remain `RECOMMENDED` pending team lead confirmation.)*
 
 ## 14. Current endpoint inventory (VERIFIED against `/openapi.json` at `7294dab`) and target state
 

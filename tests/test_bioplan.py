@@ -9,6 +9,7 @@ from sqlalchemy.orm import sessionmaker
 
 # Setup path to import backend modules
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+os.environ["JWT_SECRET"] = os.environ.get("JWT_SECRET") or "test_secret_key_minimum_32_characters_long_for_security_12345"
 
 from database.models import Base, User, Farm, Crop, FarmCrop, Buyer, BuyerDemand, BiomassPrediction
 from database.db import get_db, haversine_distance
@@ -574,7 +575,7 @@ def test_gis_nearby_farms(client):
     assert "GIS Ludhiana Farm" in farm_names
     matching = [f for f in farms_data if f["farm"]["farm_name"] == "GIS Ludhiana Farm"][0]
     assert matching["distance_km"] < 5.0
-    assert matching["farmer_name"] == "GIS Near Farmer"
+    assert matching["farmer_name"] is None
 
 
 def test_auth_me_and_procurement_workflow(client):
