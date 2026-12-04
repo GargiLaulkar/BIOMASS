@@ -5,8 +5,13 @@ from typing import List, Optional
 from pydantic import BaseModel
 
 from database.db import get_db
-from database.models import Farm, Buyer, User
-from backend.app.schemas.schemas import BuyerResponse, FarmResponse
+from database.models import Farm, Buyer, User, ProcurementApplication, BuyerDemand
+from backend.app.schemas.schemas import (
+    BuyerResponse,
+    FarmCropResponse,
+    BiomassPredictionResponse,
+    NearbyFarmSummary,
+)
 from backend.app.auth_utils import get_current_user, get_current_buyer
 from backend.app.api.buyers import serialize_buyer_for_user
 
@@ -20,10 +25,11 @@ class NearbyBuyerResponse(BaseModel):
         from_attributes = True
 
 class NearbyFarmResponse(BaseModel):
-    farm: FarmResponse
+    farm: NearbyFarmSummary
     distance_km: float
     farmer_name: Optional[str] = None
     farmer_contact: Optional[str] = None
+    location_approximate: bool = True
 
     class Config:
         from_attributes = True
@@ -98,15 +104,72 @@ def get_nearby_farms(
                      .order_by("distance") \
                      .all()
 
+    accepted_apps = (
+        db.query(ProcurementApplication)
+        .join(BuyerDemand, ProcurementApplication.demand_id == BuyerDemand.id)
+        .filter(
+            BuyerDemand.buyer_id == buyer.id,
+            ProcurementApplication.status == "accepted",
+        )
+        .order_by(ProcurementApplication.id.desc())
+        .all()
+    )
+    accepted_by_farm_id = {}
+    for app_row in accepted_apps:
+        if app_row.farm_id not in accepted_by_farm_id:
+            accepted_by_farm_id[app_row.farm_id] = app_row
+
     results = []
     for farm, dist in nearby_query:
-        owner = farm.farmer
-        results.append(NearbyFarmResponse(
-            farm=FarmResponse.model_validate(farm),
-            distance_km=round(float(dist), 2),
-            farmer_name=owner.name if owner else None,
-            farmer_contact=(owner.phone if owner and owner.phone else None),
-        ))
+        accepted_app = accepted_by_farm_id.get(farm.id)
+        crops = [FarmCropResponse.model_validate(fc) for fc in farm.farm_crops]
+        preds = [BiomassPredictionResponse.model_validate(bp) for bp in farm.biomass_predictions]
+        if accepted_app is not None:
+            owner = farm.farmer
+            contact = (
+                accepted_app.farmer_contact.strip()
+                if accepted_app.farmer_contact and accepted_app.farmer_contact.strip()
+                else None
+            )
+            farm_summary = NearbyFarmSummary(
+                id=farm.id,
+                farmer_id=farm.farmer_id,
+                farm_name=farm.farm_name,
+                latitude=farm.latitude,
+                longitude=farm.longitude,
+                location_approximate=False,
+                district=farm.district,
+                state=farm.state,
+                farm_crops=crops,
+                biomass_predictions=preds,
+            )
+            results.append(NearbyFarmResponse(
+                farm=farm_summary,
+                distance_km=round(float(dist), 2),
+                farmer_name=owner.name if owner else None,
+                farmer_contact=contact,
+                location_approximate=False,
+            ))
+        else:
+            farm_summary = NearbyFarmSummary(
+                id=farm.id,
+                farmer_id=None,
+                farm_name=farm.farm_name,
+                latitude=round(float(farm.latitude), 2),
+                longitude=round(float(farm.longitude), 2),
+                location_approximate=True,
+                district=farm.district,
+                state=farm.state,
+                farm_crops=crops,
+                biomass_predictions=preds,
+            )
+            results.append(NearbyFarmResponse(
+                farm=farm_summary,
+                distance_km=round(float(dist), 2),
+                farmer_name=None,
+                farmer_contact=None,
+                location_approximate=True,
+            ))
 
     return results
 
