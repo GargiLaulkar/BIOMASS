@@ -5,6 +5,7 @@ import UtilityBar from '../components/UtilityBar';
 import Breadcrumb from '../components/Breadcrumb';
 import SiteFooter from '../components/SiteFooter';
 import BioPlanLogo from '../components/BioPlanLogo';
+import BioPlanChat from '../components/BioPlanChat';
 import { useAuth } from '../context/AuthContext';
 import { useTranslation } from 'react-i18next';
 
@@ -45,6 +46,7 @@ export default function AuthLayout() {
         </main>
       </div>
       <SiteFooter />
+      <BioPlanChat />
     </div>
   );
 }

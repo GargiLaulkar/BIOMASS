@@ -1,0 +1,121 @@
+.bioplan-chat {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 1100;
+  font-family: var(--font-sans);
+}
+
+.bioplan-chat__launcher,
+.bioplan-chat__icon-button,
+.bioplan-chat__send,
+.bioplan-chat__suggestions button,
+.bioplan-chat__error button {
+  border: 0;
+  cursor: pointer;
+}
+
+.bioplan-chat__launcher {
+  width: 56px;
+  height: 56px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-left: auto;
+  border-radius: 50%;
+  background: var(--color-navy);
+  color: var(--color-white);
+  box-shadow: 0 8px 18px rgba(15, 59, 108, 0.28);
+}
+
+.bioplan-chat__launcher:hover { background: var(--color-navy-dark); }
+
+.bioplan-chat__window {
+  width: min(380px, calc(100vw - 32px));
+  height: min(560px, calc(100vh - 104px));
+  display: flex;
+  flex-direction: column;
+  margin-bottom: 12px;
+  overflow: hidden;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-white);
+  box-shadow: 0 12px 32px rgba(15, 59, 108, 0.2);
+}
+
+.bioplan-chat__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  background: var(--color-navy);
+  color: var(--color-white);
+}
+
+.bioplan-chat__heading { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.bioplan-chat__bot-icon { display: flex; flex: 0 0 auto; }
+.bioplan-chat__heading h2 { margin: 0; color: inherit; font-family: var(--font-sans); font-size: 1rem; }
+.bioplan-chat__heading p { margin: 1px 0 0; color: inherit; font-size: 0.75rem; opacity: 0.88; }
+.bioplan-chat__header-actions { display: flex; gap: 4px; }
+
+.bioplan-chat__icon-button {
+  width: 34px;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+}
+.bioplan-chat__icon-button:hover { background: rgba(255, 255, 255, 0.16); }
+.bioplan-chat__icon-button:disabled { cursor: not-allowed; opacity: 0.55; }
+
+.bioplan-chat__messages {
+  flex: 1;
+  overflow-y: auto;
+  padding: 16px;
+  background: var(--color-panel);
+}
+
+.bioplan-chat__message {
+  width: fit-content;
+  max-width: 88%;
+  margin: 0 0 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  color: var(--color-text);
+  font-size: 0.875rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.bioplan-chat__message--assistant { background: var(--color-white); }
+.bioplan-chat__message--user { margin-left: auto; border-color: var(--color-navy); background: var(--color-navy); color: var(--color-white); }
+
+.bioplan-chat__loading { display: flex; align-items: center; gap: 7px; margin: 8px 0; color: var(--color-text-muted); font-size: 0.8125rem; }
+.bioplan-chat__spinner { animation: bioplan-chat-spin 0.9s linear infinite; }
+@keyframes bioplan-chat-spin { to { transform: rotate(360deg); } }
+
+.bioplan-chat__error { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 10px 0; padding: 9px 10px; border: 1px solid var(--color-error); background: var(--color-error-bg); color: var(--color-error); font-size: 0.8125rem; }
+.bioplan-chat__error button { flex: 0 0 auto; padding: 4px 7px; border: 1px solid currentColor; border-radius: 2px; background: transparent; color: inherit; font-weight: 600; }
+
+.bioplan-chat__suggestions { display: grid; gap: 7px; margin-top: 14px; }
+.bioplan-chat__suggestions span { color: var(--color-text-muted); font-size: 0.8125rem; }
+.bioplan-chat__suggestions button { padding: 8px 10px; border: 1px solid var(--color-border); border-radius: 3px; background: var(--color-white); color: var(--color-navy); font-size: 0.8125rem; text-align: left; }
+.bioplan-chat__suggestions button:hover { background: #E8EDF4; }
+
+.bioplan-chat__form { display: flex; gap: 8px; padding: 12px; border-top: 1px solid var(--color-border); background: var(--color-white); }
+.bioplan-chat__form textarea { min-height: 44px; max-height: 88px; resize: vertical; padding: 9px 10px; font-size: 0.875rem; }
+.bioplan-chat__send { width: 44px; min-width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; align-self: flex-end; border-radius: 3px; background: var(--color-navy); color: var(--color-white); }
+.bioplan-chat__send:hover { background: var(--color-navy-dark); }
+.bioplan-chat__send:disabled { cursor: not-allowed; opacity: 0.55; }
+.bioplan-chat__sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+
+@media (max-width: 600px) {
+  .bioplan-chat { right: 16px; bottom: 16px; }
+  .bioplan-chat__window { width: calc(100vw - 32px); height: min(560px, calc(100vh - 88px)); margin-bottom: 10px; }
+  .bioplan-chat__launcher { width: 52px; height: 52px; }
+}

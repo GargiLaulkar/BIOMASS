@@ -342,6 +342,14 @@ class ApiService {
       method: 'POST'
     });
   }
+
+  // --- BioPlan AI Assistant ---
+  async sendChatMessage(message, history = []) {
+    return this.request('/api/chat', {
+      method: 'POST',
+      body: JSON.stringify({ message, history })
+    });
+  }
 }
 
 export const api = new ApiService();
