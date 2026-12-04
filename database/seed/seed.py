@@ -25,16 +25,13 @@ def seed_database():
         # 1. Seed Crops
         print("Seeding crops...")
         crops_data = [
-            # Source: SSS-NIBE (MNRE) National Biomass Atlas crop-residue ratios, https://nibe.res.in/english/pdf/Crops-CRR-and-CV.xlsx, file accessed 2026-12-04 (publication year not stated in the fetched file; Rice Straw CRR = 1.5); recovery_factor is Project assumption (not sourced)
-            {"crop_name": "Rice (Paddy)", "residue_ratio": 1.5, "recovery_factor": 0.5},
-            # Source: SSS-NIBE (MNRE) National Biomass Atlas crop-residue ratios, https://nibe.res.in/english/pdf/Crops-CRR-and-CV.xlsx, file accessed 2026-12-04 (publication year not stated in the fetched file; Wheat Stalks CRR = 1.5); recovery_factor is Project assumption (not sourced)
-            {"crop_name": "Wheat", "residue_ratio": 1.5, "recovery_factor": 0.3},
-            # Project assumption (not sourced): residue_ratio (published SSS-NIBE (MNRE) National Biomass Atlas crop-residue ratios, file accessed 2026-12-04, publication year not stated in the fetched file, differs: Bagasse 0.33, Tops/Leaves 0.05) and recovery_factor
-            {"crop_name": "Sugarcane", "residue_ratio": 0.2, "recovery_factor": 0.8},
-            # Project assumption (not sourced): residue_ratio (published SSS-NIBE (MNRE) National Biomass Atlas crop-residue ratios, file accessed 2026-12-04, publication year not stated in the fetched file, differs: Stalks 3.8) and recovery_factor
-            {"crop_name": "Cotton", "residue_ratio": 2.75, "recovery_factor": 0.8},
-            # Project assumption (not sourced): residue_ratio (published SSS-NIBE (MNRE) National Biomass Atlas crop-residue ratios, file accessed 2026-12-04, publication year not stated in the fetched file, differs: Stalks 2.0, Cobs 0.3, Leaves 0.12) and recovery_factor
-            {"crop_name": "Maize", "residue_ratio": 1.5, "recovery_factor": 0.4}
+            # MNRE/ASCI Table 10: field-residue ratios. Rahman & Paatero (2012),
+            # Table 1: technical collection fractions, not surplus availability.
+            {"crop_name": "Rice (Paddy)", "residue_ratio": 1.5, "recovery_factor": 0.60},
+            {"crop_name": "Wheat", "residue_ratio": 1.5, "recovery_factor": 0.35},
+            {"crop_name": "Sugarcane", "residue_ratio": 0.05, "recovery_factor": 0.70},
+            {"crop_name": "Cotton", "residue_ratio": 3.8, "recovery_factor": 0.35},
+            {"crop_name": "Maize", "residue_ratio": 2.0, "recovery_factor": 0.60}
         ]
         
         db_crops = {}
@@ -47,8 +44,10 @@ def seed_database():
                 db_crops[c["crop_name"]] = crop
                 print(f"Added crop: {c['crop_name']}")
             else:
+                existing.residue_ratio = c["residue_ratio"]
+                existing.recovery_factor = c["recovery_factor"]
                 db_crops[c["crop_name"]] = existing
-                print(f"Crop {c['crop_name']} already exists.")
+                print(f"Updated crop factors: {c['crop_name']}")
 
         # 2. Seed Default Users (SEC-12 / INT-01: Explicit dev opt-in & no default password)
         app_env = os.getenv("APP_ENV", "").strip().lower()
