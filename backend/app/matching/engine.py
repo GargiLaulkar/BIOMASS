@@ -60,6 +60,16 @@ def compute_match_score(distance_km: float, farm_qty: float, buyer_qty: float, o
     return round(weighted_score, 1)
 
 # Design choice (not calibrated): default 100.0 km matching radius
+def _normalize_crop_name(name: str) -> str:
+    """Normalize crop/biomass names for case-insensitive matching (e.g. 'Rice' -> 'rice (paddy)')."""
+    cleaned = (name or "").strip().lower()
+    if cleaned == "rice":
+        return "rice (paddy)"
+    if cleaned == "cotton(lint)":
+        return "cotton"
+    return cleaned
+
+
 def run_matching_engine(farm_id: int, db: Session, max_radius_km: float = 100.0) -> dict:
     """
     Finds and ranks compatible buyers for a farm, computes financial metrics,
@@ -70,53 +80,64 @@ def run_matching_engine(farm_id: int, db: Session, max_radius_km: float = 100.0)
     if not farm:
         return {"error": "Farm not found"}
         
-    # Get latest biomass prediction
+    # Get latest biomass prediction by id (not alphabetical model_version)
     prediction = db.query(BiomassPrediction) \
                    .filter(BiomassPrediction.farm_id == farm_id) \
-                   .order_by(BiomassPrediction.model_version.desc()) \
+                   .order_by(BiomassPrediction.id.desc()) \
                    .first()
                    
+    farm_crops = db.query(FarmCrop).filter(FarmCrop.farm_id == farm_id).all()
+    if not prediction and not farm_crops:
+        return {"error": "No crops registered for this farm"}
+
+    crop_names = [
+        fc.crop.crop_name
+        for fc in farm_crops
+        if fc.crop is not None and fc.crop.crop_name
+    ]
+    if not crop_names:
+        crop_names = ["Rice (Paddy)"]
+    primary_crop_name = crop_names[0]
+    normalized_farm_crops = {_normalize_crop_name(c) for c in crop_names}
+
     # Fallback if no prediction has been saved yet (calculate dynamic yield)
     if not prediction:
-        farm_crop = db.query(FarmCrop).filter(FarmCrop.farm_id == farm_id).first()
-        if not farm_crop:
-            return {"error": "No crops registered for this farm"}
-            
+        farm_crop = farm_crops[0]
         crop = farm_crop.crop
         # Dummy yield of 4.0 tons/ha for fallback matching
         # Project assumption (not sourced): fallback yield (4.0 t/ha) when no ML prediction exists
         approx_yield = 4.0
         biomass_qty = approx_yield * farm_crop.cultivated_area * crop.residue_ratio * crop.recovery_factor
-        crop_name = crop.crop_name
         avail_start = datetime.utcnow().date()
         avail_end = datetime.utcnow().date()
     else:
         biomass_qty = prediction.biomass_quantity
         avail_start = prediction.availability_start
         avail_end = prediction.availability_end
-        # Find crop name
-        farm_crop = db.query(FarmCrop).filter(FarmCrop.farm_id == farm_id).first()
-        crop_name = farm_crop.crop.crop_name if farm_crop else "Rice (Paddy)"
 
     # 2. Estimate market price
-    est_price = estimate_price(crop_name, db)
+    est_price = estimate_price(primary_crop_name, db)
     
-    # 3. Find compatible buyer demands (matching crop name)
-    demands = db.query(BuyerDemand) \
-                .filter(BuyerDemand.biomass_type == crop_name) \
-                .all()
+    # 3. Find compatible buyer demands (normalized crop-name match across farm's crops)
+    all_demands = db.query(BuyerDemand).all()
+    demands = [
+        d for d in all_demands
+        if _normalize_crop_name(d.biomass_type) in normalized_farm_crops
+    ]
                 
-    matches_list = []
+    best_by_buyer = {}
     
     # Delete old matches for this farm first to avoid duplicates
     db.query(Match).filter(Match.farm_id == farm_id).delete()
     
     for demand in demands:
         buyer = demand.buyer
+        if buyer is None or buyer.latitude is None or buyer.longitude is None:
+            continue
         # Calculate Haversine distance
         dist = haversine_distance(farm.latitude, farm.longitude, buyer.latitude, buyer.longitude)
         
-        # Filter by distance
+        # Filter by distance (100 km matching radius preserved)
         if dist > max_radius_km:
             continue
             
@@ -138,25 +159,43 @@ def run_matching_engine(farm_id: int, db: Session, max_radius_km: float = 100.0)
         )
         
         # Generate explainable reason text
+        matched_crop = demand.biomass_type or primary_crop_name
         reason = (
-            f"Recommended because: Buyer accepts {crop_name}, "
+            f"Recommended because: Buyer accepts {matched_crop}, "
             f"their demand is {demand.required_quantity:.1f} tons, "
             f"buyer is {dist:.1f} km away (low transport cost), and "
             f"expected profit is {expected_profit:,.2f} INR."
         )
-        
-        # Instantiate db model
+
+        # Keep the highest-scoring demand per buyer to prevent duplicate buyer rows
+        prev = best_by_buyer.get(buyer.id)
+        if prev is not None and prev["match_score"] >= score:
+            continue
+        best_by_buyer[buyer.id] = {
+            "buyer": buyer,
+            "dist": dist,
+            "transport_cost": transport_cost,
+            "offered_price": offered_price,
+            "expected_profit": expected_profit,
+            "match_score": score,
+            "reason": reason,
+        }
+
+    matches_list = []
+    for buyer_id, item in best_by_buyer.items():
+        buyer = item["buyer"]
+        dist = item["dist"]
         db_match = Match(
             farm_id=farm_id,
             buyer_id=buyer.id,
             biomass_quantity=biomass_qty,
             # Design choice (not calibrated): round persisted match distance to 2 decimal places
             distance_km=round(dist, 2),
-            estimated_transport_cost=transport_cost,
-            estimated_price=offered_price,
-            estimated_profit=expected_profit,
-            match_score=score,
-            reason_text=reason
+            estimated_transport_cost=item["transport_cost"],
+            estimated_price=item["offered_price"],
+            estimated_profit=item["expected_profit"],
+            match_score=item["match_score"],
+            reason_text=item["reason"]
         )
         db.add(db_match)
         db.flush() # Populate match.id
@@ -168,11 +207,11 @@ def run_matching_engine(farm_id: int, db: Session, max_radius_km: float = 100.0)
             # Design choice (not calibrated): round returned match biomass quantity to 2 decimal places
             "biomass_quantity": round(biomass_qty, 2),
             "distance_km": round(dist, 2),
-            "estimated_transport_cost": transport_cost,
-            "estimated_price": offered_price,
-            "estimated_profit": expected_profit,
-            "match_score": score,
-            "reason_text": reason,
+            "estimated_transport_cost": item["transport_cost"],
+            "estimated_price": item["offered_price"],
+            "estimated_profit": item["expected_profit"],
+            "match_score": item["match_score"],
+            "reason_text": item["reason"],
             "created_at": db_match.created_at,
             "buyer": buyer
         })
@@ -187,7 +226,7 @@ def run_matching_engine(farm_id: int, db: Session, max_radius_km: float = 100.0)
     return {
         "farm_id": farm_id,
         "biomass_quantity": round(biomass_qty, 2),
-        "crop_name": crop_name,
+        "crop_name": primary_crop_name,
         "availability_start": avail_start,
         "availability_end": avail_end,
         "recommended_buyer": recommended_buyer,

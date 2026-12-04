@@ -96,12 +96,16 @@ export default function FarmerDashboard() {
   const [geocoding, setGeocoding] = useState(false);
   const [geocodeResult, setGeocodeResult] = useState(null);
   const [geocodeError, setGeocodeError] = useState('');
+  const [editingFarmLocation, setEditingFarmLocation] = useState(null);
+  const [locationEdit, setLocationEdit] = useState({ latitude: '', longitude: '' });
+  const [updatingLocation, setUpdatingLocation] = useState(false);
+  const [locationEditError, setLocationEditError] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
   const [deletingId, setDeletingId] = useState(null);
 
   // Live browser geolocation state
   const [liveLocation, setLiveLocation] = useState({
-    status: 'idle', // idle | loading | ready | denied | unavailable | error
+    status: 'idle', // idle | loading | ready | denied | unavailable | timeout | error
     lat: null,
     lon: null,
     place: '',
@@ -112,6 +116,8 @@ export default function FarmerDashboard() {
   const [openDemands, setOpenDemands] = useState([]);
   const [myApplications, setMyApplications] = useState([]);
   const [slots, setSlots] = useState([]);
+  const [procurementLoading, setProcurementLoading] = useState(false);
+  const [procurementError, setProcurementError] = useState(null);
   const [applyModalDemand, setApplyModalDemand] = useState(null);
   const [applyForm, setApplyForm] = useState({
     farm_id: '',
@@ -232,8 +238,9 @@ export default function FarmerDashboard() {
       },
       (geoErr) => {
         const denied = geoErr?.code === 1;
+        const timedOut = geoErr?.code === 3;
         setLiveLocation({
-          status: denied ? 'denied' : 'error',
+          status: denied ? 'denied' : timedOut ? 'timeout' : 'error',
           lat: null,
           lon: null,
           place: '',
@@ -275,15 +282,24 @@ export default function FarmerDashboard() {
   );
 
   const loadProcurementData = useCallback(async () => {
-    const [demandsRes, appsRes, slotsRes] = await Promise.all([
-      api.getAllDemands().catch(() => []),
-      api.getMyApplications().catch(() => []),
-      api.getProcurementSlots().catch(() => []),
-    ]);
-    setOpenDemands(Array.isArray(demandsRes) ? demandsRes : []);
-    setMyApplications(Array.isArray(appsRes) ? appsRes : []);
-    setSlots(Array.isArray(slotsRes) ? slotsRes : []);
-  }, []);
+    setProcurementLoading(true);
+    setProcurementError(null);
+    try {
+      const [demandsRes, appsRes, slotsRes] = await Promise.all([
+        api.getAllDemands(),
+        api.getMyApplications().catch(() => []),
+        api.getProcurementSlots().catch(() => []),
+      ]);
+      setOpenDemands(Array.isArray(demandsRes) ? demandsRes : []);
+      setMyApplications(Array.isArray(appsRes) ? appsRes : []);
+      setSlots(Array.isArray(slotsRes) ? slotsRes : []);
+    } catch (err) {
+      setProcurementError(err.message || t('farmer.loadFailed'));
+      setOpenDemands([]);
+    } finally {
+      setProcurementLoading(false);
+    }
+  }, [t]);
 
   const refreshDashboard = useCallback(
     async (preferredFarmId = null) => {
@@ -336,6 +352,20 @@ export default function FarmerDashboard() {
       active = false;
     };
   }, [refreshDashboard, detectLiveLocation]);
+
+  useEffect(() => {
+    let active = true;
+    async function syncProcurement() {
+      if (!active) return;
+      if (activeView === 'matches' || activeView === 'requests') {
+        await loadProcurementData();
+      }
+    }
+    syncProcurement();
+    return () => {
+      active = false;
+    };
+  }, [activeView, loadProcurementData]);
 
   const handleSelectFarm = (farm) => {
     setSelectedFarm(farm);
@@ -448,7 +478,14 @@ export default function FarmerDashboard() {
   const handleCreateFarm = async (e) => {
     e.preventDefault();
     setModalError('');
-    if (newFarm.latitude === null || newFarm.longitude === null) {
+    const latitude = Number(newFarm.latitude);
+    const longitude = Number(newFarm.longitude);
+    if (
+      !Number.isFinite(latitude) ||
+      !Number.isFinite(longitude) ||
+      latitude < -90 || latitude > 90 ||
+      longitude < -180 || longitude > 180
+    ) {
       setGeocodeError(t('farmer.modal.locationRequired'));
       return;
     }
@@ -456,8 +493,8 @@ export default function FarmerDashboard() {
     try {
       const payload = {
         farm_name: newFarm.farm_name,
-        latitude: parseFloat(newFarm.latitude),
-        longitude: parseFloat(newFarm.longitude),
+        latitude,
+        longitude,
         area: parseFloat(newFarm.area),
         district: newFarm.district,
         state: newFarm.state,
@@ -506,6 +543,49 @@ export default function FarmerDashboard() {
     } finally {
       setDeletingId(null);
       setConfirmDeleteId(null);
+    }
+  };
+
+  const openLocationEditor = (farm) => {
+    setEditingFarmLocation(farm);
+    setLocationEdit({
+      latitude: String(farm.latitude ?? ''),
+      longitude: String(farm.longitude ?? ''),
+    });
+    setLocationEditError('');
+  };
+
+  const handleUpdateFarmLocation = async (e) => {
+    e.preventDefault();
+    if (!editingFarmLocation) return;
+
+    const latitude = Number(locationEdit.latitude);
+    const longitude = Number(locationEdit.longitude);
+    if (
+      !Number.isFinite(latitude) ||
+      !Number.isFinite(longitude) ||
+      latitude < -90 || latitude > 90 ||
+      longitude < -180 || longitude > 180
+    ) {
+      setLocationEditError(t('farmer.modal.locationRequired'));
+      return;
+    }
+
+    setUpdatingLocation(true);
+    setLocationEditError('');
+    try {
+      const updatedFarm = await api.updateFarmLocation(editingFarmLocation.id, { latitude, longitude });
+      setFarms((previous) => previous.map((farm) => (
+        farm.id === updatedFarm.id ? { ...farm, ...updatedFarm } : farm
+      )));
+      if (selectedFarm?.id === updatedFarm.id) {
+        setSelectedFarm((farm) => ({ ...farm, ...updatedFarm }));
+      }
+      setEditingFarmLocation(null);
+    } catch (err) {
+      setLocationEditError(err.message || t('farmer.modal.locationRequired'));
+    } finally {
+      setUpdatingLocation(false);
     }
   };
 
@@ -897,6 +977,14 @@ export default function FarmerDashboard() {
                                 }}
                               >
                                 <span>{t('farmer.prediction.run')}</span>
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                onClick={() => openLocationEditor(farm)}
+                              >
+                                <MapPin size={14} aria-hidden="true" />
+                                <span>{t('farmer.modal.location')}</span>
                               </button>
                               <button
                                 type="button"
@@ -1354,81 +1442,154 @@ export default function FarmerDashboard() {
       )}
 
       {activeView === 'matches' && (
-        <section id="section-matches" className="fe05-section" aria-labelledby="fe05-matches-heading">
-          <div className="fe05-section-header">
-            <h2 id="fe05-matches-heading">{t('farmer.matches.heading')}</h2>
-            {matchingLoading && (
-              <span role="status" aria-live="polite">
-                {t('computingMatches')}
-              </span>
-            )}
-          </div>
-          <p className="fe05-table-caption">{t('farmer.matches.caption')}</p>
-          {matchesError ? (
-            <Notice kind="error">{matchesError}</Notice>
-          ) : matchesData?.matches && matchesData.matches.length > 0 ? (
-            <div className="table-wrap">
-              <table className="fe05-table">
-                <caption>{t('farmer.matches.tableCaption')}</caption>
-                <thead>
-                  <tr>
-                    <th scope="col">{t('farmer.matches.facility')}</th>
-                    <th scope="col">{t('farmer.matches.distance')}</th>
-                    <th scope="col">{t('farmer.matches.transportCost')}</th>
-                    <th scope="col">{t('farmer.matches.indicativePrice')}</th>
-                    <th scope="col">{t('farmer.matches.expectedProfit')}</th>
-                    <th scope="col">{t('farmer.matches.score')}</th>
-                    {matchesData.matches.some((m) => m.reason_text != null) && (
-                      <th scope="col">{t('farmer.matches.reason')}</th>
-                    )}
-                  </tr>
-                </thead>
-                <tbody>
-                  {matchesData.matches.map((match, index) => (
-                    <tr key={match.id ?? index}>
-                      <th scope="row">
-                        {match.buyer?.company_name || t('farmer.prediction.notAvailable')}
-                        {match.buyer?.contact_information
-                          ? ` — ${match.buyer.contact_information}`
-                          : ''}
-                      </th>
-                      <td>
-                        {match.distance_km != null
-                          ? `${fixed2(match.distance_km)} km`
-                          : t('farmer.prediction.notAvailable')}
-                      </td>
-                      <td>
-                        {match.estimated_transport_cost != null
-                          ? `₹${fixed2(match.estimated_transport_cost)}`
-                          : t('farmer.prediction.notAvailable')}
-                      </td>
-                      <td>
-                        {match.estimated_price != null
-                          ? `₹${fixed2(match.estimated_price)}/t`
-                          : t('farmer.prediction.notAvailable')}
-                      </td>
-                      <td>
-                        {match.estimated_profit != null
-                          ? `₹${fixed2(match.estimated_profit)}`
-                          : t('farmer.prediction.notAvailable')}
-                      </td>
-                      <td>
-                        {match.match_score != null
-                          ? fixed2(match.match_score)
-                          : t('farmer.prediction.notAvailable')}
-                      </td>
+        <>
+          <section id="section-matches" className="fe05-section" aria-labelledby="fe05-matches-heading">
+            <div className="fe05-section-header">
+              <h2 id="fe05-matches-heading">{t('farmer.matches.heading')}</h2>
+              <div className="fe06-header-actions">
+                {matchingLoading && (
+                  <span role="status" aria-live="polite">
+                    {t('computingMatches')}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => {
+                    if (selectedFarm) loadFarmDetails(selectedFarm.id);
+                    loadProcurementData();
+                  }}
+                >
+                  <RefreshCw size={16} aria-hidden="true" />
+                  <span>{t('refresh')}</span>
+                </button>
+              </div>
+            </div>
+            <p className="fe05-table-caption">{t('farmer.matches.caption')}</p>
+            {matchesError ? (
+              <Notice kind="error">{matchesError}</Notice>
+            ) : matchesData?.matches && matchesData.matches.length > 0 ? (
+              <div className="table-wrap">
+                <table className="fe05-table">
+                  <caption>{t('farmer.matches.tableCaption')}</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">{t('farmer.matches.facility')}</th>
+                      <th scope="col">{t('farmer.matches.distance')}</th>
+                      <th scope="col">{t('farmer.matches.transportCost')}</th>
+                      <th scope="col">{t('farmer.matches.indicativePrice')}</th>
+                      <th scope="col">{t('farmer.matches.expectedProfit')}</th>
+                      <th scope="col">{t('farmer.matches.score')}</th>
                       {matchesData.matches.some((m) => m.reason_text != null) && (
-                        <td>{match.reason_text || t('farmer.prediction.notAvailable')}</td>
+                        <th scope="col">{t('farmer.matches.reason')}</th>
                       )}
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {matchesData.matches.map((match, index) => (
+                      <tr key={match.id ?? index}>
+                        <th scope="row">
+                          {match.buyer?.company_name || t('farmer.prediction.notAvailable')}
+                          {match.buyer?.contact_information
+                            ? ` — ${match.buyer.contact_information}`
+                            : ''}
+                        </th>
+                        <td>
+                          {match.distance_km != null
+                            ? `${fixed2(match.distance_km)} km`
+                            : t('farmer.prediction.notAvailable')}
+                        </td>
+                        <td>
+                          {match.estimated_transport_cost != null
+                            ? `₹${fixed2(match.estimated_transport_cost)}`
+                            : t('farmer.prediction.notAvailable')}
+                        </td>
+                        <td>
+                          {match.estimated_price != null
+                            ? `₹${fixed2(match.estimated_price)}/t`
+                            : t('farmer.prediction.notAvailable')}
+                        </td>
+                        <td>
+                          {match.estimated_profit != null
+                            ? `₹${fixed2(match.estimated_profit)}`
+                            : t('farmer.prediction.notAvailable')}
+                        </td>
+                        <td>
+                          {match.match_score != null
+                            ? fixed2(match.match_score)
+                            : t('farmer.prediction.notAvailable')}
+                        </td>
+                        {matchesData.matches.some((m) => m.reason_text != null) && (
+                          <td>{match.reason_text || t('farmer.prediction.notAvailable')}</td>
+                        )}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : !matchingLoading ? (
+              <Notice kind="info">{t('farmer.matches.empty')}</Notice>
+            ) : null}
+          </section>
+
+          <section className="fe05-section" aria-labelledby="fe05-matches-open-requests-heading">
+            <div className="fe05-section-header">
+              <h2 id="fe05-matches-open-requests-heading">{t('farmer.requests.openHeading')}</h2>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => navigate('/farmer/requests')}
+              >
+                <ClipboardList size={16} aria-hidden="true" />
+                <span>{t('farmer.nav.requests')}</span>
+              </button>
             </div>
-          ) : !matchingLoading ? (
-            <Notice kind="info">{t('farmer.matches.empty')}</Notice>
-          ) : null}
-        </section>
+            {procurementError ? (
+              <Notice kind="error">{procurementError}</Notice>
+            ) : procurementLoading ? (
+              <p role="status" aria-live="polite">{t('loading')}</p>
+            ) : openDemands.length === 0 ? (
+              <Notice kind="info">{t('farmer.requests.noneOpen')}</Notice>
+            ) : (
+              <div className="table-wrap">
+                <table className="fe05-table">
+                  <caption>{t('farmer.requests.openCaption')}</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">{t('companyName')}</th>
+                      <th scope="col">{t('biomass')}</th>
+                      <th scope="col">{t('quantity')}</th>
+                      <th scope="col">{t('price')}</th>
+                      <th scope="col">{t('timeline')}</th>
+                      <th scope="col">{t('farmer.portfolio.actions')}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {openDemands.map((d) => (
+                      <tr key={d.id}>
+                        <th scope="row">{d.buyer?.company_name || t('map.unknownFacility')}</th>
+                        <td>{d.biomass_type}</td>
+                        <td>{Number(d.required_quantity).toFixed(2)} t</td>
+                        <td>₹{Number(d.offered_price).toFixed(2)} /t</td>
+                        <td>{d.procurement_start} – {d.procurement_end}</td>
+                        <td>
+                          <button
+                            type="button"
+                            className="btn btn-green btn-sm"
+                            onClick={() => openApplyModal(d)}
+                            disabled={farms.length === 0}
+                          >
+                            {t('farmer.requests.applyButton')}
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        </>
       )}
 
       {showAddFarmModal && (
@@ -1509,6 +1670,38 @@ export default function FarmerDashboard() {
                 </p>
               )}
               {geocodeError && !geocoding && <Notice kind="error">{geocodeError}</Notice>}
+              {liveLocation.message && !geocoding && <Notice kind="error">{liveLocation.message}</Notice>}
+            </div>
+
+            <div className="fe05-form-grid">
+              <div className="form-group">
+                <label className="form-label" htmlFor="farmer-latitude">{t('latitude')}</label>
+                <input
+                  id="farmer-latitude"
+                  type="number"
+                  step="0.0001"
+                  min="-90"
+                  max="90"
+                  className="form-control"
+                  value={newFarm.latitude ?? ''}
+                  onChange={(e) => setNewFarm((prev) => ({ ...prev, latitude: e.target.value }))}
+                  required
+                />
+              </div>
+              <div className="form-group">
+                <label className="form-label" htmlFor="farmer-longitude">{t('longitude')}</label>
+                <input
+                  id="farmer-longitude"
+                  type="number"
+                  step="0.0001"
+                  min="-180"
+                  max="180"
+                  className="form-control"
+                  value={newFarm.longitude ?? ''}
+                  onChange={(e) => setNewFarm((prev) => ({ ...prev, longitude: e.target.value }))}
+                  required
+                />
+              </div>
             </div>
 
             <div className="fe05-form-grid">
@@ -1637,11 +1830,63 @@ export default function FarmerDashboard() {
               <button
                 type="submit"
                 className="btn btn-green"
-                disabled={submittingFarm || newFarm.latitude === null}
+                disabled={submittingFarm}
               >
                 {submittingFarm
                   ? t('farmer.modal.registering')
                   : t('farmer.modal.register')}
+              </button>
+            </div>
+          </form>
+        </DialogFrame>
+      )}
+
+      {editingFarmLocation && (
+        <DialogFrame
+          labelledBy="fe05-edit-location-heading"
+          onClose={() => setEditingFarmLocation(null)}
+          className="fe05-modal"
+        >
+          <h2 id="fe05-edit-location-heading">{t('farmer.modal.location')}</h2>
+          <p>{editingFarmLocation.farm_name}</p>
+          {locationEditError && <Notice kind="error">{locationEditError}</Notice>}
+          <form onSubmit={handleUpdateFarmLocation}>
+            <div className="fe05-form-grid">
+              <div className="form-group">
+                <label className="form-label" htmlFor="edit-farmer-latitude">{t('latitude')}</label>
+                <input
+                  id="edit-farmer-latitude"
+                  type="number"
+                  step="0.0001"
+                  min="-90"
+                  max="90"
+                  className="form-control"
+                  value={locationEdit.latitude}
+                  onChange={(e) => setLocationEdit((previous) => ({ ...previous, latitude: e.target.value }))}
+                  required
+                />
+              </div>
+              <div className="form-group">
+                <label className="form-label" htmlFor="edit-farmer-longitude">{t('longitude')}</label>
+                <input
+                  id="edit-farmer-longitude"
+                  type="number"
+                  step="0.0001"
+                  min="-180"
+                  max="180"
+                  className="form-control"
+                  value={locationEdit.longitude}
+                  onChange={(e) => setLocationEdit((previous) => ({ ...previous, longitude: e.target.value }))}
+                  required
+                />
+              </div>
+            </div>
+            <div className="fe05-modal-actions">
+              <button type="button" className="btn btn-secondary" onClick={() => setEditingFarmLocation(null)}>
+                {t('cancel')}
+              </button>
+              <button type="submit" className="btn btn-green" disabled={updatingLocation}>
+                {updatingLocation ? t('loading') : t('save')}
               </button>
             </div>
           </form>
