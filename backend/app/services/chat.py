@@ -1,9 +1,14 @@
 """Server-side Gemini integration for the BioPlan AI assistant."""
+import logging
 import os
 
+logger = logging.getLogger(__name__)
 
-DEFAULT_MODEL = "gemini-2.5-flash"
-REQUEST_TIMEOUT_MS = 15_000
+DEFAULT_MODEL = "gemini-3.5-flash"
+FALLBACK_MODEL = "gemini-3.5-flash-lite"
+REQUEST_TIMEOUT_MS = 45_000
+
+_cached_clients = {}
 
 SYSTEM_INSTRUCTION = """You are the BioPlan AI Assistant, a helpful agricultural and platform support assistant for Indian farmers and biomass buyers.
 
@@ -52,24 +57,38 @@ def generate_response(message: str, history: list) -> str:
     ]
     contents.append(types.Content(role="user", parts=[types.Part(text=message)]))
 
-    try:
+    client = _cached_clients.get(api_key)
+    if client is None:
         client = genai.Client(
             api_key=api_key,
             http_options=types.HttpOptions(timeout=REQUEST_TIMEOUT_MS),
         )
-        result = client.models.generate_content(
-            model=model,
-            contents=contents,
-            config=types.GenerateContentConfig(
-                system_instruction=SYSTEM_INSTRUCTION,
-                temperature=0.4,
-                max_output_tokens=1024,
-            ),
-        )
-        response = (getattr(result, "text", None) or "").strip()
-    except Exception as exc:
-        raise ChatServiceError("Gemini request failed") from exc
+        _cached_clients[api_key] = client
 
-    if not response:
-        raise ChatServiceError("Gemini returned no text")
-    return response
+    candidate_models = [model]
+    if FALLBACK_MODEL and FALLBACK_MODEL != model:
+        candidate_models.append(FALLBACK_MODEL)
+
+    last_exc = None
+    response = ""
+    for candidate_model in candidate_models:
+        try:
+            result = client.models.generate_content(
+                model=candidate_model,
+                contents=contents,
+                config=types.GenerateContentConfig(
+                    system_instruction=SYSTEM_INSTRUCTION,
+                    temperature=0.4,
+                    max_output_tokens=1024,
+                ),
+            )
+            response = (getattr(result, "text", None) or "").strip()
+            if response:
+                return response
+        except Exception as exc:
+            last_exc = exc
+            logger.warning("Gemini request failed for model %s: %s", candidate_model, type(exc).__name__)
+
+    if last_exc is not None:
+        raise ChatServiceError("Gemini request failed") from last_exc
+    raise ChatServiceError("Gemini returned no text")
