@@ -267,6 +267,37 @@ class RoleLoginRequest(BaseModel):
     email: EmailStr
     password: str
 
+# --- Chat ---
+class ChatHistoryMessage(BaseModel):
+    """A prior, text-only turn supplied by the browser; kept intentionally small."""
+    role: Literal["user", "model"]
+    content: str = Field(..., min_length=1, max_length=2000)
+
+    @field_validator("content")
+    @classmethod
+    def reject_blank_content(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("History message must not be blank")
+        return value
+
+
+class ChatRequest(BaseModel):
+    message: str = Field(..., min_length=1, max_length=2000)
+    history: List[ChatHistoryMessage] = Field(default_factory=list, max_length=8)
+
+    @field_validator("message")
+    @classmethod
+    def reject_blank_message(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Message must not be blank")
+        return value
+
+
+class ChatResponse(BaseModel):
+    response: str
+
 # --- INT-01: Enforce password complexity on legacy registration & password reset ---
 class StrictUserRegister(UserRegister):
     @field_validator("password")

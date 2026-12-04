@@ -16,7 +16,7 @@ from database.models import Base
 # If JWT_SECRET is missing, too short, or equals the known insecure default,
 # it raises RuntimeError immediately — preventing the app from serving requests
 # with an unsafe signing key.
-from backend.app.api import auth, crops, farms, buyers, gis, matching, predictions, procurement
+from backend.app.api import auth, chat, crops, farms, buyers, gis, matching, predictions, procurement
 
 load_dotenv()
 logger = logging.getLogger(__name__)
@@ -87,6 +87,7 @@ app.add_middleware(
 
 # Attach routers
 app.include_router(auth.router)
+app.include_router(chat.router)
 app.include_router(crops.router)
 app.include_router(farms.router)
 app.include_router(buyers.router)
