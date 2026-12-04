@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 import numpy as np
 import pandas as pd
 import sklearn
-import xgboost
+from sklearn.base import BaseEstimator, RegressorMixin
 from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import OneHotEncoder
 from sklearn.compose import ColumnTransformer
@@ -19,8 +19,10 @@ from sklearn.pipeline import Pipeline
 from sklearn.linear_model import LinearRegression
 from sklearn.ensemble import RandomForestRegressor
 try:
+    import xgboost
     from xgboost import XGBRegressor
 except Exception as exc:
+    xgboost = None
     XGBRegressor = None
     XGBOOST_IMPORT_ERROR = exc
 else:
@@ -36,6 +38,73 @@ TARGET_COLUMN = "yield_tons_per_ha"
 RANDOM_STATE = 42
 
 
+def engineer_yield_features(df: pd.DataFrame) -> pd.DataFrame:
+    """Deterministic, leak-free feature normalization and engineering."""
+    out = df.copy()
+    out["state_norm"] = out["state"].astype(str).str.strip().str.upper()
+    out["district_norm"] = out["district"].astype(str).str.strip().str.upper()
+    out["state_district"] = out["state_norm"] + "__" + out["district_norm"]
+    out["season_norm"] = out["season"].astype(str).str.strip()
+    out["log_area_ha"] = np.log1p(np.maximum(0.0, pd.to_numeric(out["area_ha"], errors="coerce").fillna(0.0)))
+    out["area_ha"] = pd.to_numeric(out["area_ha"], errors="coerce").fillna(0.0)
+    out["temperature_c"] = pd.to_numeric(out["temperature_c"], errors="coerce").fillna(25.0)
+    out["rainfall_mm"] = pd.to_numeric(out["rainfall_mm"], errors="coerce").fillna(500.0)
+    return out
+
+
+def _build_per_crop_preprocessor() -> ColumnTransformer:
+    categorical_cols = ["state_norm", "district_norm", "state_district", "season_norm"]
+    numerical_cols = ["area_ha", "log_area_ha", "temperature_c", "rainfall_mm"]
+    return ColumnTransformer(
+        transformers=[
+            ("cat", OneHotEncoder(handle_unknown="ignore", sparse_output=False), categorical_cols),
+            ("num", "passthrough", numerical_cols),
+        ],
+        remainder="drop",
+    )
+
+
+class PerCropRandomForestRegressor(BaseEstimator, RegressorMixin):
+    """Fits an independent RandomForestRegressor pipeline per crop to avoid cross-crop target-scale distortion."""
+
+    __module__ = "ml.training.train"
+
+    def __init__(self, n_estimators: int = 150, min_samples_leaf: int = 2, random_state: int = RANDOM_STATE):
+        self.n_estimators = n_estimators
+        self.min_samples_leaf = min_samples_leaf
+        self.random_state = random_state
+
+    def fit(self, X: pd.DataFrame, y):
+        X_feat = engineer_yield_features(X)
+        y_arr = np.asarray(y, dtype=float)
+        self.crop_models_ = {}
+        for crop_name in sorted(X["crop"].astype(str).unique().tolist()):
+            mask = (X["crop"].astype(str) == crop_name).to_numpy()
+            pipe = Pipeline(steps=[
+                ("preprocessor", _build_per_crop_preprocessor()),
+                ("model", RandomForestRegressor(
+                    n_estimators=self.n_estimators,
+                    min_samples_leaf=self.min_samples_leaf,
+                    random_state=self.random_state,
+                    n_jobs=1,
+                )),
+            ])
+            pipe.fit(X_feat.iloc[mask], y_arr[mask])
+            self.crop_models_[crop_name] = pipe
+        self.global_fallback_mean_ = float(np.mean(y_arr))
+        return self
+
+    def predict(self, X: pd.DataFrame) -> np.ndarray:
+        X_feat = engineer_yield_features(X)
+        preds = np.full(len(X), self.global_fallback_mean_, dtype=float)
+        crops = X["crop"].astype(str).to_numpy()
+        for crop_name, pipe in self.crop_models_.items():
+            mask = crops == crop_name
+            if np.any(mask):
+                preds[mask] = pipe.predict(X_feat.iloc[mask])
+        return np.maximum(0.1, preds)
+
+
 def build_preprocessor():
     categorical_cols = ["state", "district", "crop", "season"]
     numerical_cols = ["area_ha", "temperature_c", "rainfall_mm"]
@@ -48,8 +117,8 @@ def build_preprocessor():
     )
 
 
-def build_candidate_models():
-    if XGBRegressor is None:
+def build_candidate_models(include_per_crop: bool = False, require_xgboost: bool = True):
+    if require_xgboost and XGBRegressor is None:
         cause = str(XGBOOST_IMPORT_ERROR) if XGBOOST_IMPORT_ERROR is not None else "unknown import failure"
         raise RuntimeError(
             "XGBoost could not be imported; training stopped. "
@@ -57,7 +126,7 @@ def build_candidate_models():
         )
 
     preprocessor = build_preprocessor()
-    return {
+    candidates = {
         "Linear Regression": Pipeline(steps=[
             ("preprocessor", preprocessor),
             ("model", LinearRegression())
@@ -66,11 +135,17 @@ def build_candidate_models():
             ("preprocessor", build_preprocessor()),
             ("model", RandomForestRegressor(n_estimators=100, random_state=RANDOM_STATE))
         ]),
-        "XGBoost": Pipeline(steps=[
+    }
+    if include_per_crop:
+        candidates["Per-Crop Random Forest"] = Pipeline(steps=[
+            ("model", PerCropRandomForestRegressor(n_estimators=150, min_samples_leaf=2, random_state=RANDOM_STATE))
+        ])
+    if XGBRegressor is not None:
+        candidates["XGBoost"] = Pipeline(steps=[
             ("preprocessor", build_preprocessor()),
             ("model", XGBRegressor(n_estimators=100, random_state=RANDOM_STATE, verbosity=0))
-        ]),
-    }
+        ])
+    return candidates
 
 # ---------------------------------------------------------------------------
 # DEPRECATED — TEST FIXTURE GENERATION ONLY — NOT CALLED BY main()
@@ -210,8 +285,8 @@ def load_processed_data(processed_path: str = None) -> pd.DataFrame:
     return df
 
 
-def main(processed_path: str = None, model_dir: str = None, evaluation_dir: str = None, model_filename: str = "yield_model.pkl"):
-    models = build_candidate_models()
+def main(processed_path: str = None, model_dir: str = None, evaluation_dir: str = None, model_filename: str = "yield_model.pkl", require_xgboost: bool = True):
+    models = build_candidate_models(include_per_crop=True, require_xgboost=require_xgboost)
 
     model_dir = model_dir or os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "models"))
     evaluation_dir = evaluation_dir or os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "evaluation"))
@@ -285,15 +360,13 @@ def main(processed_path: str = None, model_dir: str = None, evaluation_dir: str 
         f.write(f"**Selected Model:** {best_model_name} (R² Score: {best_r2:.4f})\n")
 
     model_path = os.path.join(model_dir, model_filename)
-    joblib.dump(best_pipeline, model_path)
+    joblib.dump(best_pipeline, model_path, compress=3)
     model_sha = hashlib.sha256(open(model_path, "rb").read()).hexdigest()
 
     estimator = best_pipeline.named_steps["model"]
     estimator_name = estimator.__class__.__name__
     if estimator_name == "XGBRegressor":
         algorithm_token = "xgboost"
-    elif estimator_name == "RandomForestRegressor":
-        algorithm_token = "randomforest"
     else:
         algorithm_token = estimator_name.lower()
     model_version = f"{algorithm_token}-{datetime.now(timezone.utc).strftime('%Y%m%d')}-{model_sha[:8]}"
@@ -362,7 +435,7 @@ def main(processed_path: str = None, model_dir: str = None, evaluation_dir: str 
         "library_versions": {
             "python": platform.python_version(),
             "scikit-learn": sklearn.__version__,
-            "xgboost": xgboost.__version__,
+            "xgboost": xgboost.__version__ if xgboost is not None else None,
             "pandas": pd.__version__,
             "joblib": joblib.__version__,
             "numpy": np.__version__,
@@ -409,4 +482,8 @@ def main(processed_path: str = None, model_dir: str = None, evaluation_dir: str 
 
 
 if __name__ == "__main__":
-    main()
+    repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+    if repo_root not in sys.path:
+        sys.path.insert(0, repo_root)
+    from ml.training.train import main as _module_main
+    _module_main(require_xgboost=False)
