@@ -1,7 +1,8 @@
 import React from 'react';
 import { useAuth } from '../context/AuthContext';
-import { Tractor, Menu, X, Bell, Globe, LogOut } from 'lucide-react';
+import { Menu, X, Bell, Globe, LogOut } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import BioPlanLogo from './BioPlanLogo';
 
 export default function Navbar({ sidebarOpen, setSidebarOpen }) {
   const { user, role, logout } = useAuth();
@@ -27,7 +28,7 @@ export default function Navbar({ sidebarOpen, setSidebarOpen }) {
         {/* Wordmark — shown only when sidebar is closed / on mobile */}
         <div className="navbar-brand">
           <div className="navbar-logo-mark">
-            <Tractor size={20} color="#fff" />
+            <BioPlanLogo size={36} />
           </div>
           <div>
             <div className="navbar-brand-name">

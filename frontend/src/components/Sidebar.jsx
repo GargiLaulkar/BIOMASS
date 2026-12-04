@@ -2,6 +2,7 @@ import React from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useTranslation } from 'react-i18next';
+import BioPlanLogo from './BioPlanLogo';
 import {
   LayoutDashboard,
   MapPin,
@@ -47,6 +48,9 @@ export default function Sidebar() {
   return (
     <aside className="sidebar" aria-label={t('shell.sidebarLabel')}>
       <nav className="sidebar-nav">
+        <div className="sidebar-nav-item">
+          <BioPlanLogo size={28} showText />
+        </div>
         {navItems.map(({ id, path, icon: Icon, labelKey, fallback }) => {
           const active = location.pathname === path;
           return (
